@@ -477,7 +477,7 @@ if(CATKIN_ENABLE_TESTING)
   )
   if(TARGET test_circle_center_mvp)
     target_compile_definitions(test_circle_center_mvp PRIVATE
-      LETBE_CIRCLE_MVP_IMAGE="${CMAKE_CURRENT_SOURCE_DIR}/bd/runtime/circle_mvp/20260724/raw_01.png"
+      LETBE_CIRCLE_MVP_IMAGE="${CMAKE_CURRENT_SOURCE_DIR}/test/fixtures/circle_mvp/raw_01.png"
     )
     target_link_libraries(test_circle_center_mvp
       letbe_calibration
@@ -500,8 +500,8 @@ if(CATKIN_ENABLE_TESTING)
   )
   if(TARGET test_tray_grid_mvp)
     target_compile_definitions(test_tray_grid_mvp PRIVATE
-      LETBE_TRAY_GRID_MVP_IMAGE="${CMAKE_CURRENT_SOURCE_DIR}/bd/runtime/tray_mvp/20260802/raw_exp25_gain15.png"
-      LETBE_TRAY_GRID_LIVE_FAILURE_IMAGE="${CMAKE_CURRENT_SOURCE_DIR}/bd/runtime/tray_mvp/20260802/live_failure_exp25_gain15.jpg"
+      LETBE_TRAY_GRID_MVP_IMAGE="${CMAKE_CURRENT_SOURCE_DIR}/test/fixtures/tray_mvp/raw_exp25_gain15.png"
+      LETBE_TRAY_GRID_LIVE_FAILURE_IMAGE="${CMAKE_CURRENT_SOURCE_DIR}/test/fixtures/tray_mvp/live_failure_exp25_gain15.jpg"
     )
     target_link_libraries(test_tray_grid_mvp
       letbe_calibration
