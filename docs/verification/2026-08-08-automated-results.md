@@ -91,6 +91,37 @@ node --check src/letbe/web/calibration_ui/run.js
 两条命令均返回状态 0。浏览器/API 冒烟检查已在功能提交阶段执行；本次干净构建
 没有连接真实机械臂，也没有重复需要 ROS master 的交互式冒烟检查。
 
+## 全新克隆与公开远端
+
+从提交后的根仓库执行了完整历史、递归 submodule 克隆（未借用原工作目录中的
+对象）：
+
+```bash
+clone_tmp="$(mktemp -d)"
+git clone --recurse-submodules . "${clone_tmp}/xarm6-tetris-letbe"
+git -C "${clone_tmp}/xarm6-tetris-letbe" submodule status --recursive
+```
+
+检出结果：
+
+```text
+51018bd5bb111e6cd6ff583f1625e5f3b57174b1 src/OrbbecSDK_ROS1
+9581812131891da8530bff0c4a04118dbf3720ba src/xarm_ros
+0bf5bfa45c22b820c6eb4ebf8f350086558258a3 src/xarm_ros/xarm_sdk/cxx
+```
+
+公开根仓库为 <https://github.com/AlpMp1/xarm6-tetris-letbe>。GitHub API 复核时：
+
+- `isPrivate=false`，默认分支为 `main`；
+- 项目级 `licenseInfo=null`；
+- `src/xarm_ros` 被识别为 submodule，指向上述 fork commit；
+- `src/OrbbecSDK_ROS1` 被识别为 submodule，指向上述 Orbbec commit。
+
+公开内容扫描未发现构建目录、旧参考工程、压缩包、比赛原始资料、私钥或实际
+访问令牌。扫描到的 `192.168.1.204/.205` 只存在于 IP 校验单元测试和实施计划
+示例中，不是保存的现场设备配置。三张必要视觉测试图片已从 `bd/runtime` 迁入
+`test/fixtures`；迁移后依赖它们的 20 项测试全部通过。
+
 ## 尚未验收
 
 - 可变 IP 在第二台同型号 xArm6 上的连接切换；
