@@ -181,6 +181,44 @@ button:disabled {
   text-overflow: ellipsis;
 }
 
+.calibration-state {
+  margin-top: 8px;
+  border-radius: 6px;
+  padding: 7px 8px;
+  background: #ecfdf3;
+  color: var(--green);
+}
+
+.calibration-state.warning {
+  background: #fff7ed;
+  color: var(--amber);
+}
+
+.safety-panel.warning {
+  border-color: #f59e0b;
+  background: #fffbeb;
+}
+
+.safety-panel.error {
+  border-color: var(--red);
+  background: #fef2f2;
+}
+
+.safety-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+  gap: 6px 10px;
+  font-size: 12px;
+}
+
+.safety-grid span {
+  color: var(--muted);
+}
+
+.safety-grid strong {
+  overflow-wrap: anywhere;
+}
+
 .preview-row {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

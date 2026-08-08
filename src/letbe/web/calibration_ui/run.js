@@ -8,12 +8,30 @@ const runApp = {
   config: null,
   advancedOrder: [],
   advancedColors: [],
+  safetyPolicy: { formal_run_requires_safety: true },
 };
 
 const numericFieldBounds = Object.freeze({
   "vision/top_face_refine/roi_expand_px": [0, maxTopFaceRoiExpandPx],
   "vision/top_face_refine/hist_h_bins": [1, 180],
   "vision/top_face_refine/hist_s_bins": [1, 256],
+  "j6_control/center_deg": [-360, 360],
+  "j6_control/planning_limit_deg": [0.01, 359.99],
+  "j6_control/hard_limit_deg": [0.01, 360],
+  "j6_control/prediction_margin_deg": [0.01, 360],
+  "j6_control/unwind_target_deg": [-360, 360],
+  "j6_control/unwind_speed_deg_s": [20, 120],
+  "j6_control/unwind_acc_deg_s2": [0.01, 10000],
+  "j6_control/unwind_tolerance_deg": [0.01, 180],
+  "j6_control/unwind_timeout_sec": [0.1, 300],
+  "j6_control/feedback_timeout_sec": [0.01, 60],
+  "j6_control/cartesian_sample_translation_mm": [0.1, 1000],
+  "j6_control/cartesian_sample_rotation_deg": [0.1, 180],
+  "transfer_motion/joint_speed_deg_s": [0.01, 360],
+  "transfer_motion/joint_acc_deg_s2": [0.01, 10000],
+  "transfer_motion/joint_tolerance_deg": [0.01, 180],
+  "transfer_motion/timeout_sec": [0.1, 300],
+  "transfer_motion/max_joint_jump_deg": [0.01, 360],
 });
 
 const colorClass = {
@@ -107,6 +125,69 @@ function renderStatus() {
     ? `运行中 pid=${r.runtime.pid}`
     : "未运行";
   renderPlacementSource();
+  renderRobotSafety();
+  updateFormalRunAvailability();
+}
+
+function renderRobotSafety() {
+  const robot = runApp.status && runApp.status.robot;
+  const state = runApp.status && runApp.status.runtime_state;
+  if (!robot || !state) return;
+
+  const confirmed = state.connection_state === "ready"
+    && state.calibration_confirmed;
+  const calibration = $("calibrationState");
+  calibration.textContent = confirmed
+    ? `标定已确认：${state.requested_ip}`
+    : state.connection_state === "ready"
+      ? `已连接 ${state.requested_ip}，请确认标定`
+      : "机械臂未就绪，标定确认无效";
+  calibration.classList.toggle("warning", !confirmed);
+  $("confirmCalibration").disabled = state.connection_state !== "ready";
+
+  $("currentJ6").textContent = state.robot_state_available
+    ? `${Number(state.j6_deg).toFixed(1)}°`
+    : "-";
+  $("j6Limits").textContent =
+    `±${Number(state.planning_limit_deg).toFixed(0)}° / ±${Number(state.hard_limit_deg).toFixed(0)}°`;
+  $("j6Margin").textContent = state.robot_state_available
+    ? `${Number(state.margin_to_planning_deg).toFixed(1)}°`
+    : "-";
+  $("motionStep").textContent = state.segment
+    ? String(state.step_index + 1)
+    : "-";
+  $("motionSegment").textContent = state.segment || "-";
+  $("carryingState").textContent = state.carrying ? "是（吸盘保持）" : "否";
+  $("equivalentAngle").textContent =
+    `${Number(state.selected_equivalent_deg || 0).toFixed(1)}°`;
+  $("unwindState").textContent = state.planned_unwind
+    ? (state.unwind_reason || "已计划")
+    : "无";
+  $("transferMode").textContent = state.transfer_mode || "cartesian";
+  $("motionError").textContent = state.last_error_code || "none";
+
+  const panel = $("j6SafetyPanel");
+  panel.classList.toggle("error", !!state.hard_limit_reached);
+  panel.classList.toggle("warning",
+    !state.hard_limit_reached && !!state.planning_limit_near);
+}
+
+function fieldInput(path) {
+  return document.querySelector(`[data-path="${path}"]`);
+}
+
+function updateFormalRunAvailability() {
+  const safety = fieldInput("j6_control/safety_enabled");
+  const requiresSafety = !!runApp.safetyPolicy.formal_run_requires_safety;
+  const safetyBlocked = requiresSafety && safety && !safety.checked;
+  const runtimeRunning = !!(
+    runApp.runStatus && runApp.runStatus.runtime.running);
+  [$('startRequired'), $('startAdvanced')].forEach((button) => {
+    button.disabled = runtimeRunning || safetyBlocked;
+    button.title = safetyBlocked
+      ? "正式运行必须开启 J6 安全监控"
+      : runtimeRunning ? "已有运行进程" : "";
+  });
 }
 
 function renderPlacementSource() {
@@ -167,7 +248,8 @@ function renderParams(data) {
   (data.groups || []).forEach((group) => {
     const details = document.createElement("details");
     details.className = "param-section";
-    details.open = ["视觉基础", "运动执行", "Z 模型偏移"].includes(group.title)
+    details.open = ["视觉基础", "J6 安全与连续角", "高位关节转运",
+                    "运动执行", "Z 模型偏移"].includes(group.title)
       || group.title.startsWith("顶面");
 
     const summary = document.createElement("summary");
@@ -248,11 +330,15 @@ function renderAdvancedOrder() {
 async function loadRunConfig() {
   const data = await getJson("/api/run/config");
   runApp.config = data;
+  runApp.safetyPolicy = data.safety_policy || runApp.safetyPolicy;
   runApp.advancedColors = data.advanced_colors || [];
   $("useVisualTray").checked = !!(
     data.placement_source && data.placement_source.use_visual_tray);
   renderPlacementSource();
   renderParams(data);
+  const safety = fieldInput("j6_control/safety_enabled");
+  if (safety) safety.addEventListener("change", updateFormalRunAvailability);
+  updateFormalRunAvailability();
   renderColorButtons();
   syncCameraInputs(data.camera_defaults, true);
 
@@ -401,6 +487,54 @@ function validateRunParams(params, options = {}) {
   if (minColors < 1 || minColors > 7) {
     throw new Error("每行颜色达标数（required_strategy/min_colors_per_row）必须是 1 到 7 的整数");
   }
+  const planningLimit = numberParam(
+    params, "j6_control/planning_limit_deg", "J6 规划限位");
+  const hardLimit = numberParam(
+    params, "j6_control/hard_limit_deg", "J6 硬限位");
+  const margin = numberParam(
+    params, "j6_control/prediction_margin_deg", "J6 预测余量");
+  const center = numberParam(params, "j6_control/center_deg", "J6 中心角");
+  const unwindTarget = numberParam(
+    params, "j6_control/unwind_target_deg", "J6 解缠目标角");
+  if (!(planningLimit > 0 && planningLimit < hardLimit && hardLimit <= 360)) {
+    throw new Error("J6 限位必须满足 0 < 规划限位 < 硬限位 ≤ 360°");
+  }
+  if (!(margin > 0 && margin <= hardLimit - planningLimit)) {
+    throw new Error("J6 预测余量必须大于 0，且不能超过硬限位与规划限位之差");
+  }
+  if (Math.abs(unwindTarget - center) >= planningLimit) {
+    throw new Error("J6 解缠目标必须严格位于规划范围内");
+  }
+  const unwindSpeed = numberParam(
+    params, "j6_control/unwind_speed_deg_s", "J6 解缠速度");
+  if (unwindSpeed < 20 || unwindSpeed > 120) {
+    throw new Error("J6 解缠速度必须在 20–120°/s 范围内");
+  }
+  [
+    ["j6_control/unwind_acc_deg_s2", "J6 解缠加速度"],
+    ["j6_control/unwind_tolerance_deg", "J6 解缠容差"],
+    ["j6_control/unwind_timeout_sec", "J6 解缠超时"],
+    ["j6_control/feedback_timeout_sec", "J6 反馈超时"],
+    ["j6_control/cartesian_sample_translation_mm", "笛卡尔采样距离"],
+    ["j6_control/cartesian_sample_rotation_deg", "笛卡尔采样角度"],
+    ["transfer_motion/joint_speed_deg_s", "关节转运速度"],
+    ["transfer_motion/joint_acc_deg_s2", "关节转运加速度"],
+    ["transfer_motion/joint_tolerance_deg", "关节转运容差"],
+    ["transfer_motion/timeout_sec", "关节转运超时"],
+    ["transfer_motion/max_joint_jump_deg", "IK 分支最大跳变"],
+  ].forEach(([path, label]) => {
+    if (numberParam(params, path, label) <= 0) {
+      throw new Error(`${label}（${path}）必须大于 0`);
+    }
+  });
+  if (!["cartesian", "joint_ik"].includes(params["transfer_motion/mode"])) {
+    throw new Error("高位转运模式只能是 cartesian 或 joint_ik");
+  }
+  if (options.formalRun
+      && runApp.safetyPolicy.formal_run_requires_safety
+      && params["j6_control/safety_enabled"] !== "true") {
+    throw new Error("正式运行必须开启 J6 安全监控");
+  }
   return params;
 }
 
@@ -422,7 +556,10 @@ async function saveConfigOnly() {
   const params = collectParams();
   validateRunParams(params);
   const data = await post("/api/run/config/save", params);
-  toast(`参数已保存，备份: ${data.backup_path}`);
+  const nextRun = runApp.runStatus && runApp.runStatus.runtime.running;
+  toast(nextRun
+    ? `参数已保存，当前运行不变，下次启动生效；备份: ${data.backup_path}`
+    : `参数已保存，备份: ${data.backup_path}`);
   await loadRunConfig();
 }
 

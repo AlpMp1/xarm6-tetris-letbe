@@ -54,6 +54,7 @@ add_library(letbe_core
   src/pick_place_waypoints.cpp
   src/robot_connection.cpp
   src/runtime_config.cpp
+  src/runtime_status_json.cpp
   src/strategy.cpp
   src/target.cpp
   src/top_face_refiner.cpp
@@ -412,6 +413,12 @@ if(CATKIN_ENABLE_TESTING)
                    test/test_j6_safety_planner.cpp)
   if(TARGET test_j6_safety_planner)
     target_link_libraries(test_j6_safety_planner letbe_core)
+  endif()
+
+  catkin_add_gtest(test_runtime_status_json
+                   test/test_runtime_status_json.cpp)
+  if(TARGET test_runtime_status_json)
+    target_link_libraries(test_runtime_status_json letbe_core)
   endif()
 
   catkin_add_gtest(test_xarm_planning_client

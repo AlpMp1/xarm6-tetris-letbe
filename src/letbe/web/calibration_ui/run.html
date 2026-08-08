@@ -41,6 +41,23 @@
           <button id="moveStandby" class="wide">回到拍照位姿</button>
         </div>
         <div class="pose" id="poseText">pose: -</div>
+        <div class="calibration-state warning" id="calibrationState">标定尚未确认</div>
+      </section>
+
+      <section class="panel safety-panel" id="j6SafetyPanel">
+        <h2>J6 与转运状态</h2>
+        <div class="safety-grid">
+          <span>当前 J6</span><strong id="currentJ6">-</strong>
+          <span>规划 / 硬限位</span><strong id="j6Limits">-</strong>
+          <span>规划余量</span><strong id="j6Margin">-</strong>
+          <span>当前步骤</span><strong id="motionStep">-</strong>
+          <span>运动段</span><strong id="motionSegment">-</strong>
+          <span>持物</span><strong id="carryingState">-</strong>
+          <span>等价角</span><strong id="equivalentAngle">-</strong>
+          <span>解缠</span><strong id="unwindState">-</strong>
+          <span>转运模式</span><strong id="transferMode">-</strong>
+          <span>最后错误</span><strong id="motionError">none</strong>
+        </div>
       </section>
 
       <section class="panel">
