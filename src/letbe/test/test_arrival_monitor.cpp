@@ -66,6 +66,20 @@ TEST(ArrivalMonitorTest, FailsAtHardJ6Boundary) {
   EXPECT_EQ(observed.result.code, MotionErrorCode::kHardJ6Limit);
 }
 
+TEST(ArrivalMonitorTest, MeasuresHardLimitFromConfiguredCenter) {
+  ArrivalLimits limits = SafeLimits();
+  limits.j6_center_rad = 2.8;
+  limits.hard_j6_limit_rad = 0.2;
+  limits.stable_samples = 1;
+  Joint6 target{};
+  target[5] = 2.9;
+  ArrivalMonitor monitor(ArrivalTarget::Joint(target), limits);
+  RobotStateSnapshot state = StateAt(1.0);
+  state.joints = target;
+
+  EXPECT_EQ(monitor.Observe(state, 1.1).state, WaitState::kArrived);
+}
+
 TEST(ArrivalMonitorTest, CartesianPositionMatchDoesNotHideOrientationError) {
   Pose6 target{100.0, 200.0, 300.0, kPi - 0.01, 0.2, -0.3};
   ArrivalTarget arrival = ArrivalTarget::Cartesian(target);

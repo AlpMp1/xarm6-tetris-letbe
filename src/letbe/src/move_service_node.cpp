@@ -216,6 +216,8 @@ class MoveServiceNode {
     ArrivalLimits limits;
     limits.deadline_sec = now_sec + 1.0;
     limits.feedback_timeout_sec = config_.j6_control.feedback_timeout_sec;
+    limits.j6_center_rad =
+        config_.j6_control.center_deg * kPi / 180.0;
     limits.hard_j6_limit_rad =
         config_.j6_control.hard_limit_deg * kPi / 180.0;
     limits.stable_samples = 1;
@@ -273,6 +275,8 @@ class MoveServiceNode {
         command_accepted_sec + config_.move_service.wait_timeout_sec;
     limits.feedback_timeout_sec = config_.j6_control.feedback_timeout_sec;
     limits.feedback_after_sec = command_accepted_sec;
+    limits.j6_center_rad =
+        config_.j6_control.center_deg * kPi / 180.0;
     limits.hard_j6_limit_rad =
         config_.j6_control.hard_limit_deg * kPi / 180.0;
     limits.stable_samples = 3;

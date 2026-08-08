@@ -241,6 +241,7 @@ struct RobotCommand {
   bool place_reference_adjusted = false;
   bool yaw_continuity_selected = false;
   bool place_compensation_applied = false;
+  bool unwind_performed_before = false;
 };
 
 struct PathOptimizationReport {

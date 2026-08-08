@@ -67,6 +67,7 @@ bool ArrivalMonitor::TargetIsValid() const {
   }
   if (!std::isfinite(limits_.deadline_sec) ||
       !std::isfinite(limits_.feedback_timeout_sec) ||
+      !std::isfinite(limits_.j6_center_rad) ||
       !std::isfinite(limits_.hard_j6_limit_rad) ||
       (limits_.feedback_after_sec.has_value() &&
        !std::isfinite(*limits_.feedback_after_sec)) ||
@@ -128,7 +129,8 @@ ArrivalObservation ArrivalMonitor::Observe(const RobotStateSnapshot& state,
     return Fail(MotionErrorCode::kRobotError,
                 "robot reports a controller error", state);
   }
-  if (std::abs(state.joints[5]) >= limits_.hard_j6_limit_rad) {
+  if (std::abs(state.joints[5] - limits_.j6_center_rad) >=
+      limits_.hard_j6_limit_rad) {
     return Fail(MotionErrorCode::kHardJ6Limit,
                 "J6 reached the configured hard limit", state);
   }

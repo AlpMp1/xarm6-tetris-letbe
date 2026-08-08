@@ -60,6 +60,7 @@ add_library(letbe_core
   src/tray_grid_mvp.cpp
   src/vision_pipeline.cpp
   src/vision_report_io.cpp
+  src/xarm_planning_client.cpp
   src/yaw_candidates.cpp
 )
 
@@ -411,6 +412,12 @@ if(CATKIN_ENABLE_TESTING)
                    test/test_j6_safety_planner.cpp)
   if(TARGET test_j6_safety_planner)
     target_link_libraries(test_j6_safety_planner letbe_core)
+  endif()
+
+  catkin_add_gtest(test_xarm_planning_client
+                   test/test_xarm_planning_client.cpp)
+  if(TARGET test_xarm_planning_client)
+    target_link_libraries(test_xarm_planning_client letbe_core)
   endif()
 
   catkin_add_gtest(test_z_shape_reference_points test/test_z_shape_reference_points.cpp)
