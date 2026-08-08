@@ -101,6 +101,11 @@ const char* kConfigText = R"(camera:
   color_exposure: 15
   color_gain: 15
 
+robot:
+  ip_address: ""
+  connect_timeout_sec: 15.0
+  state_freshness_sec: 1.0
+
 vision:
   # keep vision comment
   use_kmeans: true
@@ -147,6 +152,35 @@ path_optimization:
 yaw_continuity:
   enabled: false
   j6_guard_enabled: true
+
+j6_control:
+  safety_enabled: true
+  auto_unwind_enabled: true
+  continuity_enabled: true
+  formal_run_requires_safety: true
+  center_deg: 0.0
+  planning_limit_deg: 150.0
+  hard_limit_deg: 180.0
+  prediction_margin_deg: 20.0
+  unwind_target_deg: 0.0
+  unwind_speed_deg_s: 60.0
+  unwind_acc_deg_s2: 180.0
+  unwind_tolerance_deg: 3.0
+  unwind_timeout_sec: 8.0
+  feedback_timeout_sec: 1.0
+  cartesian_sample_translation_mm: 20.0
+  cartesian_sample_rotation_deg: 5.0
+
+transfer_motion:
+  enabled: false
+  mode: "cartesian"
+  preflight_enabled: true
+  fallback_before_pick: true
+  joint_speed_deg_s: 60.0
+  joint_acc_deg_s2: 180.0
+  joint_tolerance_deg: 2.0
+  timeout_sec: 12.0
+  max_joint_jump_deg: 120.0
 
 advanced_strategy:
   mode: "row_fullness"
@@ -430,6 +464,76 @@ TEST(RuntimeConfigWriterTest, RejectsNonFiniteArrayWithoutMutatingFile) {
                          {330.0, 0.0, invalid_values[i], 3.14, 0.0, 0.0})}},
         "unit", &result, &error));
     EXPECT_NE(error.find("finite"), std::string::npos) << error;
+    EXPECT_EQ(Slurp(config), before);
+    EXPECT_FALSE(fs::exists(config.string() + ".bak.unit"));
+  }
+}
+
+TEST(RuntimeConfigWriterTest, WritesEveryJ6TransferAndConnectionPath) {
+  const fs::path config = TestRoot("j6_transfer") / "app.yaml";
+  WriteText(config, kConfigText);
+
+  const std::vector<ConfigPatch> patches = {
+      {"robot/connect_timeout_sec", DoubleValue(16.0)},
+      {"robot/state_freshness_sec", DoubleValue(1.5)},
+      {"j6_control/safety_enabled", BoolValue(false)},
+      {"j6_control/auto_unwind_enabled", BoolValue(false)},
+      {"j6_control/continuity_enabled", BoolValue(false)},
+      {"j6_control/formal_run_requires_safety", BoolValue(false)},
+      {"j6_control/center_deg", DoubleValue(1.0)},
+      {"j6_control/planning_limit_deg", DoubleValue(149.0)},
+      {"j6_control/hard_limit_deg", DoubleValue(179.0)},
+      {"j6_control/prediction_margin_deg", DoubleValue(19.0)},
+      {"j6_control/unwind_target_deg", DoubleValue(1.0)},
+      {"j6_control/unwind_speed_deg_s", DoubleValue(75.0)},
+      {"j6_control/unwind_acc_deg_s2", DoubleValue(200.0)},
+      {"j6_control/unwind_tolerance_deg", DoubleValue(2.5)},
+      {"j6_control/unwind_timeout_sec", DoubleValue(7.0)},
+      {"j6_control/feedback_timeout_sec", DoubleValue(0.8)},
+      {"j6_control/cartesian_sample_translation_mm", DoubleValue(15.0)},
+      {"j6_control/cartesian_sample_rotation_deg", DoubleValue(4.0)},
+      {"transfer_motion/enabled", BoolValue(true)},
+      {"transfer_motion/mode", StringValue("joint_ik")},
+      {"transfer_motion/preflight_enabled", BoolValue(false)},
+      {"transfer_motion/fallback_before_pick", BoolValue(false)},
+      {"transfer_motion/joint_speed_deg_s", DoubleValue(75.0)},
+      {"transfer_motion/joint_acc_deg_s2", DoubleValue(210.0)},
+      {"transfer_motion/joint_tolerance_deg", DoubleValue(1.5)},
+      {"transfer_motion/timeout_sec", DoubleValue(10.0)},
+      {"transfer_motion/max_joint_jump_deg", DoubleValue(100.0)},
+  };
+
+  ConfigWriteResult result;
+  std::string error;
+  ASSERT_TRUE(WriteRuntimeConfig(config, patches, "unit", &result, &error))
+      << error;
+
+  const std::string text = Slurp(config);
+  EXPECT_NE(text.find("  connect_timeout_sec: 16"), std::string::npos);
+  EXPECT_NE(text.find("  safety_enabled: false"), std::string::npos);
+  EXPECT_NE(text.find("  unwind_speed_deg_s: 75"), std::string::npos);
+  EXPECT_NE(text.find("  mode: \"joint_ik\""), std::string::npos);
+  EXPECT_NE(text.find("  fallback_before_pick: false"), std::string::npos);
+  EXPECT_DOUBLE_EQ(ParseScalarAfter(text, "  max_joint_jump_deg: "), 100.0);
+}
+
+TEST(RuntimeConfigWriterTest, RejectsUnsafeJ6LimitsWithoutMutatingFile) {
+  const std::vector<ConfigPatch> invalid_patches = {
+      {"j6_control/hard_limit_deg", DoubleValue(360.1)},
+      {"j6_control/unwind_speed_deg_s", DoubleValue(120.1)},
+  };
+
+  for (std::size_t i = 0; i < invalid_patches.size(); ++i) {
+    const fs::path config =
+        TestRoot("unsafe_j6_" + std::to_string(i)) / "app.yaml";
+    WriteText(config, kConfigText);
+    const std::string before = Slurp(config);
+    ConfigWriteResult result;
+    std::string error;
+
+    EXPECT_FALSE(WriteRuntimeConfig(
+        config, {invalid_patches[i]}, "unit", &result, &error));
+    EXPECT_NE(error.find("safe range"), std::string::npos) << error;
     EXPECT_EQ(Slurp(config), before);
     EXPECT_FALSE(fs::exists(config.string() + ".bak.unit"));
   }

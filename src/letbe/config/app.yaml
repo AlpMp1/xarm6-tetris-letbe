@@ -59,6 +59,12 @@ robot:
   # 如果你的驱动不是 /xarm，而是 /xarm7 或其他名字，下面 move_service 相关接口也要同步改。
   ros_namespace: "/xarm"
 
+  # 启动驱动后，最多等待多少秒收到第一帧真实机械臂状态。
+  connect_timeout_sec: 15.0
+
+  # 超过这个时间没有新状态，就不再把机械臂视为“可执行”。
+  state_freshness_sec: 1.0
+
 vision:
   # 如果 Gemini 335 画面左右颠倒，优先去官方 wrapper 里改 /camera/set_color_mirror。
   # 这里的软件镜像只是兜底方案，尽量少用，避免“驱动层和业务层都在镜像”。
@@ -290,16 +296,48 @@ yaw_continuity:
   # 距离太短时不插值，避免在很短线段里硬塞姿态变化。
   interpolation_min_total_distance_mm: 30.0
 
-  # J6 实际关节角保护。xArm6 Joint6 官方工作范围是 ±360deg；
-  # 这里提前在去抓路上把 pick_yaw 强制回中性角，避免等到 C23 再停机。
-  # 这些阈值看的是 /xarm/xarm_states.angle[5]，不是 TCP yaw。
-  j6_guard_enabled: true
-  j6_feedback_required: true
-  j6_feedback_max_age_sec: 1.0
-  j6_reset_threshold_rad: 4.2
-  j6_abort_threshold_rad: 5.8
-  j6_neutral_pick_yaw_rad: 0.0
   log_each_command: true
+
+# J6 是实际第六关节，不等于 TCP yaw。下面三个开关彼此独立：
+# safety_enabled 决定是否强制执行边界保护；auto_unwind_enabled 决定能否在未吸取时
+# 自动回中；continuity_enabled 决定是否在对称姿态中优先选连续、少转的等价解。
+j6_control:
+  safety_enabled: true
+  auto_unwind_enabled: true
+  continuity_enabled: true
+  formal_run_requires_safety: true
+
+  # 规划区间默认 ±150°，硬停止区间默认 ±180°。现场先不要扩大；
+  # prediction_margin_deg 会在预测路径靠近硬边界时提前拒绝。
+  center_deg: 0.0
+  planning_limit_deg: 150.0
+  hard_limit_deg: 180.0
+  prediction_margin_deg: 20.0
+
+  # 解缠只允许在未吸取且处于安全高度时触发。
+  unwind_target_deg: 0.0
+  unwind_speed_deg_s: 60.0
+  unwind_acc_deg_s2: 180.0
+  unwind_tolerance_deg: 3.0
+  unwind_timeout_sec: 8.0
+  feedback_timeout_sec: 1.0
+
+  # 笛卡尔路径预检的离散间隔。越小越保守，但预检耗时越长。
+  cartesian_sample_translation_mm: 20.0
+  cartesian_sample_rotation_deg: 5.0
+
+# 高位传送可选用六关节同时运动；默认关闭，先保留当前笛卡尔路径。
+# joint_ik 只用于抓取抬起后到放置上方，下降、接触、释放仍走直线。
+transfer_motion:
+  enabled: false
+  mode: "cartesian"
+  preflight_enabled: true
+  fallback_before_pick: true
+  joint_speed_deg_s: 60.0
+  joint_acc_deg_s2: 180.0
+  joint_tolerance_deg: 2.0
+  timeout_sec: 12.0
+  max_joint_jump_deg: 120.0
 
 path_optimization:
   # 执行路径优化只改变“先抓哪个、先放哪个”，不改变最终拼图策略、抓点、放点和标定。

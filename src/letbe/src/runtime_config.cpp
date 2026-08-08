@@ -865,6 +865,12 @@ bool ValidateRuntimeConfig(const AppConfig& config, std::string* error) {
       !non_negative(config.camera.color_gain, "camera/color_gain")) {
     return false;
   }
+  if (!positive(config.robot.connect_timeout_sec,
+                "robot/connect_timeout_sec") ||
+      !positive(config.robot.state_freshness_sec,
+                "robot/state_freshness_sec")) {
+    return false;
+  }
 
   const VisionConfig& vision = config.vision;
   if (vision.kmeans_clusters < 1) {
@@ -1030,6 +1036,82 @@ bool ValidateRuntimeConfig(const AppConfig& config, std::string* error) {
                 "must be less than yaw_continuity/j6_abort_threshold_rad");
   }
 
+  const J6ControlConfig& j6 = config.j6_control;
+  if (!finite(j6.center_deg, "j6_control/center_deg") ||
+      !positive(j6.planning_limit_deg,
+                "j6_control/planning_limit_deg") ||
+      !positive(j6.hard_limit_deg, "j6_control/hard_limit_deg")) {
+    return false;
+  }
+  if (j6.hard_limit_deg > 360.0) {
+    return fail("j6_control/hard_limit_deg", "must be <= 360");
+  }
+  if (j6.planning_limit_deg >= j6.hard_limit_deg) {
+    return fail("j6_control/planning_limit_deg",
+                "must be less than j6_control/hard_limit_deg");
+  }
+  if (!positive(j6.prediction_margin_deg,
+                "j6_control/prediction_margin_deg")) {
+    return false;
+  }
+  if (j6.prediction_margin_deg >
+      j6.hard_limit_deg - j6.planning_limit_deg) {
+    return fail("j6_control/prediction_margin_deg",
+                "must fit between the planning and hard limits");
+  }
+  if (!finite(j6.unwind_target_deg, "j6_control/unwind_target_deg")) {
+    return false;
+  }
+  if (std::abs(j6.unwind_target_deg - j6.center_deg) >=
+      j6.planning_limit_deg) {
+    return fail("j6_control/unwind_target_deg",
+                "must be strictly inside the planning range around center_deg");
+  }
+  if (!finite(j6.unwind_speed_deg_s,
+              "j6_control/unwind_speed_deg_s")) {
+    return false;
+  }
+  if (j6.unwind_speed_deg_s < 20.0 || j6.unwind_speed_deg_s > 120.0) {
+    return fail("j6_control/unwind_speed_deg_s", "must be in [20,120]");
+  }
+  if (!positive(j6.unwind_acc_deg_s2,
+                "j6_control/unwind_acc_deg_s2") ||
+      !positive(j6.unwind_tolerance_deg,
+                "j6_control/unwind_tolerance_deg") ||
+      !positive(j6.unwind_timeout_sec,
+                "j6_control/unwind_timeout_sec") ||
+      !positive(j6.feedback_timeout_sec,
+                "j6_control/feedback_timeout_sec") ||
+      !positive(j6.cartesian_sample_translation_mm,
+                "j6_control/cartesian_sample_translation_mm") ||
+      !positive(j6.cartesian_sample_rotation_deg,
+                "j6_control/cartesian_sample_rotation_deg")) {
+    return false;
+  }
+  if (!execution.dry_run && j6.formal_run_requires_safety &&
+      !j6.safety_enabled) {
+    return fail("j6_control/safety_enabled",
+                "must be true for a formal run");
+  }
+
+  const TransferMotionConfig& transfer = config.transfer_motion;
+  if (transfer.mode != "cartesian" && transfer.mode != "joint_ik") {
+    return fail("transfer_motion/mode",
+                "must be cartesian or joint_ik");
+  }
+  if (!positive(transfer.joint_speed_deg_s,
+                "transfer_motion/joint_speed_deg_s") ||
+      !positive(transfer.joint_acc_deg_s2,
+                "transfer_motion/joint_acc_deg_s2") ||
+      !positive(transfer.joint_tolerance_deg,
+                "transfer_motion/joint_tolerance_deg") ||
+      !positive(transfer.timeout_sec,
+                "transfer_motion/timeout_sec") ||
+      !positive(transfer.max_joint_jump_deg,
+                "transfer_motion/max_joint_jump_deg")) {
+    return false;
+  }
+
   const StrategyConfig& strategy = config.strategy;
   if (strategy.required_min_colors_per_row < 1 ||
       strategy.required_min_colors_per_row > 7) {
@@ -1105,6 +1187,12 @@ bool LoadConfig(ros::NodeHandle& private_nh, AppConfig* config, std::string* err
                    config->robot.ip_address);
   private_nh.param("robot/ros_namespace", config->robot.ros_namespace,
                    config->robot.ros_namespace);
+  private_nh.param("robot/connect_timeout_sec",
+                   config->robot.connect_timeout_sec,
+                   config->robot.connect_timeout_sec);
+  private_nh.param("robot/state_freshness_sec",
+                   config->robot.state_freshness_sec,
+                   config->robot.state_freshness_sec);
 
   private_nh.param("vision/mirror_image", config->vision.mirror_image,
                    config->vision.mirror_image);
@@ -1424,6 +1512,81 @@ bool LoadConfig(ros::NodeHandle& private_nh, AppConfig* config, std::string* err
   private_nh.param("yaw_continuity/log_each_command",
                    config->yaw_continuity.log_each_command,
                    config->yaw_continuity.log_each_command);
+
+  private_nh.param("j6_control/safety_enabled",
+                   config->j6_control.safety_enabled,
+                   config->j6_control.safety_enabled);
+  private_nh.param("j6_control/auto_unwind_enabled",
+                   config->j6_control.auto_unwind_enabled,
+                   config->j6_control.auto_unwind_enabled);
+  private_nh.param("j6_control/continuity_enabled",
+                   config->j6_control.continuity_enabled,
+                   config->j6_control.continuity_enabled);
+  private_nh.param("j6_control/formal_run_requires_safety",
+                   config->j6_control.formal_run_requires_safety,
+                   config->j6_control.formal_run_requires_safety);
+  private_nh.param("j6_control/center_deg", config->j6_control.center_deg,
+                   config->j6_control.center_deg);
+  private_nh.param("j6_control/planning_limit_deg",
+                   config->j6_control.planning_limit_deg,
+                   config->j6_control.planning_limit_deg);
+  private_nh.param("j6_control/hard_limit_deg",
+                   config->j6_control.hard_limit_deg,
+                   config->j6_control.hard_limit_deg);
+  private_nh.param("j6_control/prediction_margin_deg",
+                   config->j6_control.prediction_margin_deg,
+                   config->j6_control.prediction_margin_deg);
+  private_nh.param("j6_control/unwind_target_deg",
+                   config->j6_control.unwind_target_deg,
+                   config->j6_control.unwind_target_deg);
+  private_nh.param("j6_control/unwind_speed_deg_s",
+                   config->j6_control.unwind_speed_deg_s,
+                   config->j6_control.unwind_speed_deg_s);
+  private_nh.param("j6_control/unwind_acc_deg_s2",
+                   config->j6_control.unwind_acc_deg_s2,
+                   config->j6_control.unwind_acc_deg_s2);
+  private_nh.param("j6_control/unwind_tolerance_deg",
+                   config->j6_control.unwind_tolerance_deg,
+                   config->j6_control.unwind_tolerance_deg);
+  private_nh.param("j6_control/unwind_timeout_sec",
+                   config->j6_control.unwind_timeout_sec,
+                   config->j6_control.unwind_timeout_sec);
+  private_nh.param("j6_control/feedback_timeout_sec",
+                   config->j6_control.feedback_timeout_sec,
+                   config->j6_control.feedback_timeout_sec);
+  private_nh.param("j6_control/cartesian_sample_translation_mm",
+                   config->j6_control.cartesian_sample_translation_mm,
+                   config->j6_control.cartesian_sample_translation_mm);
+  private_nh.param("j6_control/cartesian_sample_rotation_deg",
+                   config->j6_control.cartesian_sample_rotation_deg,
+                   config->j6_control.cartesian_sample_rotation_deg);
+
+  private_nh.param("transfer_motion/enabled",
+                   config->transfer_motion.enabled,
+                   config->transfer_motion.enabled);
+  private_nh.param("transfer_motion/mode", config->transfer_motion.mode,
+                   config->transfer_motion.mode);
+  private_nh.param("transfer_motion/preflight_enabled",
+                   config->transfer_motion.preflight_enabled,
+                   config->transfer_motion.preflight_enabled);
+  private_nh.param("transfer_motion/fallback_before_pick",
+                   config->transfer_motion.fallback_before_pick,
+                   config->transfer_motion.fallback_before_pick);
+  private_nh.param("transfer_motion/joint_speed_deg_s",
+                   config->transfer_motion.joint_speed_deg_s,
+                   config->transfer_motion.joint_speed_deg_s);
+  private_nh.param("transfer_motion/joint_acc_deg_s2",
+                   config->transfer_motion.joint_acc_deg_s2,
+                   config->transfer_motion.joint_acc_deg_s2);
+  private_nh.param("transfer_motion/joint_tolerance_deg",
+                   config->transfer_motion.joint_tolerance_deg,
+                   config->transfer_motion.joint_tolerance_deg);
+  private_nh.param("transfer_motion/timeout_sec",
+                   config->transfer_motion.timeout_sec,
+                   config->transfer_motion.timeout_sec);
+  private_nh.param("transfer_motion/max_joint_jump_deg",
+                   config->transfer_motion.max_joint_jump_deg,
+                   config->transfer_motion.max_joint_jump_deg);
 
   private_nh.param("path_optimization/enabled",
                    config->path_optimization.enabled,

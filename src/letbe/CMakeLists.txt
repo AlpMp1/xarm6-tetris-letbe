@@ -354,6 +354,14 @@ if(CATKIN_ENABLE_TESTING)
     )
   endif()
 
+  catkin_add_gtest(test_j6_runtime_config test/test_j6_runtime_config.cpp)
+  if(TARGET test_j6_runtime_config)
+    target_link_libraries(test_j6_runtime_config
+      letbe_core
+      ${OpenCV_LIBRARIES}
+    )
+  endif()
+
   catkin_add_gtest(test_z_shape_reference_points test/test_z_shape_reference_points.cpp)
   if(TARGET test_z_shape_reference_points)
     target_link_libraries(test_z_shape_reference_points

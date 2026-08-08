@@ -133,6 +133,37 @@ bool ValidateValue(const std::string& path,
     }
     return false;
   }
+  if (path == "j6_control/hard_limit_deg" &&
+      (!std::isfinite(value.double_value) || value.double_value <= 0.0 ||
+       value.double_value > 360.0)) {
+    if (error != nullptr) {
+      *error = "j6_control/hard_limit_deg is outside its safe range";
+    }
+    return false;
+  }
+  if (path == "j6_control/planning_limit_deg" &&
+      (!std::isfinite(value.double_value) || value.double_value <= 0.0 ||
+       value.double_value >= 360.0)) {
+    if (error != nullptr) {
+      *error = "j6_control/planning_limit_deg is outside its safe range";
+    }
+    return false;
+  }
+  if (path == "j6_control/unwind_speed_deg_s" &&
+      (!std::isfinite(value.double_value) || value.double_value < 20.0 ||
+       value.double_value > 120.0)) {
+    if (error != nullptr) {
+      *error = "j6_control/unwind_speed_deg_s is outside its safe range";
+    }
+    return false;
+  }
+  if (path == "transfer_motion/mode" &&
+      value.string_value != "cartesian" && value.string_value != "joint_ik") {
+    if (error != nullptr) {
+      *error = "transfer_motion/mode is outside its safe range";
+    }
+    return false;
+  }
   if (value.type == ValueType::kDouble &&
       !std::isfinite(value.double_value)) {
     if (error != nullptr) {
@@ -246,6 +277,8 @@ const std::map<std::string, ValueType>& AllowedTypes() {
   static const std::map<std::string, ValueType> kTypes = {
       {"camera/color_exposure", ValueType::kDouble},
       {"camera/color_gain", ValueType::kDouble},
+      {"robot/connect_timeout_sec", ValueType::kDouble},
+      {"robot/state_freshness_sec", ValueType::kDouble},
       {"vision/mirror_image", ValueType::kBool},
       {"vision/use_kmeans", ValueType::kBool},
       {"vision/kmeans_clusters", ValueType::kInt},
@@ -336,6 +369,31 @@ const std::map<std::string, ValueType>& AllowedTypes() {
       {"yaw_continuity/j6_feedback_required", ValueType::kBool},
       {"yaw_continuity/j6_reset_threshold_rad", ValueType::kDouble},
       {"yaw_continuity/j6_abort_threshold_rad", ValueType::kDouble},
+      {"j6_control/safety_enabled", ValueType::kBool},
+      {"j6_control/auto_unwind_enabled", ValueType::kBool},
+      {"j6_control/continuity_enabled", ValueType::kBool},
+      {"j6_control/formal_run_requires_safety", ValueType::kBool},
+      {"j6_control/center_deg", ValueType::kDouble},
+      {"j6_control/planning_limit_deg", ValueType::kDouble},
+      {"j6_control/hard_limit_deg", ValueType::kDouble},
+      {"j6_control/prediction_margin_deg", ValueType::kDouble},
+      {"j6_control/unwind_target_deg", ValueType::kDouble},
+      {"j6_control/unwind_speed_deg_s", ValueType::kDouble},
+      {"j6_control/unwind_acc_deg_s2", ValueType::kDouble},
+      {"j6_control/unwind_tolerance_deg", ValueType::kDouble},
+      {"j6_control/unwind_timeout_sec", ValueType::kDouble},
+      {"j6_control/feedback_timeout_sec", ValueType::kDouble},
+      {"j6_control/cartesian_sample_translation_mm", ValueType::kDouble},
+      {"j6_control/cartesian_sample_rotation_deg", ValueType::kDouble},
+      {"transfer_motion/enabled", ValueType::kBool},
+      {"transfer_motion/mode", ValueType::kString},
+      {"transfer_motion/preflight_enabled", ValueType::kBool},
+      {"transfer_motion/fallback_before_pick", ValueType::kBool},
+      {"transfer_motion/joint_speed_deg_s", ValueType::kDouble},
+      {"transfer_motion/joint_acc_deg_s2", ValueType::kDouble},
+      {"transfer_motion/joint_tolerance_deg", ValueType::kDouble},
+      {"transfer_motion/timeout_sec", ValueType::kDouble},
+      {"transfer_motion/max_joint_jump_deg", ValueType::kDouble},
       {"required_strategy/mode", ValueType::kString},
       {"required_strategy/precomputed_plan_path", ValueType::kString},
       {"required_strategy/min_colors_per_row", ValueType::kInt},

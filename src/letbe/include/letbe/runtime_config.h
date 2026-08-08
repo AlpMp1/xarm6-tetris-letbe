@@ -41,6 +41,8 @@ struct RobotConfig {
   std::string model = "xarm";
   std::string ip_address;
   std::string ros_namespace = "/xarm";
+  double connect_timeout_sec = 15.0;
+  double state_freshness_sec = 1.0;
 };
 
 enum class PlanarTransformType {
@@ -249,6 +251,40 @@ struct YawContinuityConfig {
   bool log_each_command = true;
 };
 
+// J6 safety is independent from TCP yaw continuity. All values are expressed
+// in degrees at this configuration boundary and converted only where a robot
+// API explicitly requires radians.
+struct J6ControlConfig {
+  bool safety_enabled = true;
+  bool auto_unwind_enabled = true;
+  bool continuity_enabled = true;
+  bool formal_run_requires_safety = true;
+  double center_deg = 0.0;
+  double planning_limit_deg = 150.0;
+  double hard_limit_deg = 180.0;
+  double prediction_margin_deg = 20.0;
+  double unwind_target_deg = 0.0;
+  double unwind_speed_deg_s = 60.0;
+  double unwind_acc_deg_s2 = 180.0;
+  double unwind_tolerance_deg = 3.0;
+  double unwind_timeout_sec = 8.0;
+  double feedback_timeout_sec = 1.0;
+  double cartesian_sample_translation_mm = 20.0;
+  double cartesian_sample_rotation_deg = 5.0;
+};
+
+struct TransferMotionConfig {
+  bool enabled = false;
+  std::string mode = "cartesian";
+  bool preflight_enabled = true;
+  bool fallback_before_pick = true;
+  double joint_speed_deg_s = 60.0;
+  double joint_acc_deg_s2 = 180.0;
+  double joint_tolerance_deg = 2.0;
+  double timeout_sec = 12.0;
+  double max_joint_jump_deg = 120.0;
+};
+
 struct PathOptimizationConfig {
   bool enabled = false;
   std::string mode = "assignment_only";
@@ -400,6 +436,8 @@ struct AppConfig {
   VisionConfig vision;
   StrategyConfig strategy;
   YawContinuityConfig yaw_continuity;
+  J6ControlConfig j6_control;
+  TransferMotionConfig transfer_motion;
   PathOptimizationConfig path_optimization;
   CalibrationConfig calibration;
   ExecutionConfig execution;
