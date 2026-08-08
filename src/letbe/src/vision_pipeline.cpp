@@ -1,10 +1,13 @@
 #include "letbe/vision_pipeline.h"
 
+#include "letbe/yaw_candidates.h"
+
 #include <algorithm>
 #include <cmath>
 #include <iomanip>
 #include <limits>
 #include <sstream>
+#include <utility>
 #include <vector>
 
 namespace letbe {
@@ -76,131 +79,8 @@ bool ResolvePlaceRobotPoint(
 
 namespace {
 
-bool StableReferenceEnabledForColor(const StrategyConfig& config,
-                                    PieceColor color) {
-  if (config.reference_point_mode != ReferencePointMode::kStable) {
-    return false;
-  }
-  switch (color) {
-    case PieceColor::ORANGE:
-      return config.stable_orange_enabled;
-    case PieceColor::RED:
-      return config.stable_red_enabled;
-    case PieceColor::YELLOW:
-      return config.stable_yellow_enabled;
-    case PieceColor::PURPLE:
-      return config.stable_purple_enabled;
-    case PieceColor::GREEN:
-      return config.stable_green_enabled;
-    case PieceColor::BLUE:
-      return config.stable_blue_enabled;
-    case PieceColor::BROWN:
-      return config.stable_brown_enabled;
-    default:
-      return false;
-  }
-}
-
-double NormalizeAngleLocal(double angle_rad) {
-  while (angle_rad > CV_PI) {
-    angle_rad -= 2.0 * CV_PI;
-  }
-  while (angle_rad <= -CV_PI) {
-    angle_rad += 2.0 * CV_PI;
-  }
-  return angle_rad;
-}
-
-double ShortestAngleDelta(double from_rad, double to_rad) {
-  return NormalizeAngleLocal(to_rad - from_rad);
-}
-
 double DistanceMm(const cv::Point2d& a, const cv::Point2d& b) {
   return std::hypot(a.x - b.x, a.y - b.y);
-}
-
-double DegToRad(double deg) {
-  return deg * CV_PI / 180.0;
-}
-
-double ResolveEquivalenceDeg(double color_specific_deg,
-                             double fallback_deg) {
-  return color_specific_deg >= 0.0 ? color_specific_deg : fallback_deg;
-}
-
-double EquivalencePeriodForColor(const StrategyConfig& strategy_config,
-                                 const YawContinuityConfig& yaw_config,
-                                 PieceColor color) {
-  if (!yaw_config.place_yaw_equivalence_enabled) {
-    return 0.0;
-  }
-  switch (color) {
-    case PieceColor::ORANGE:
-      return StableReferenceEnabledForColor(strategy_config, color)
-                 ? DegToRad(yaw_config.square_equivalence_deg)
-                 : 0.0;
-    case PieceColor::RED:
-      return StableReferenceEnabledForColor(strategy_config, color)
-                 ? DegToRad(yaw_config.line_equivalence_deg)
-                 : 0.0;
-    case PieceColor::YELLOW:
-    case PieceColor::PURPLE:
-      return StableReferenceEnabledForColor(strategy_config, color)
-                 ? DegToRad(yaw_config.l_equivalence_deg)
-                 : 0.0;
-    case PieceColor::GREEN:
-      return DegToRad(ResolveEquivalenceDeg(yaw_config.green_equivalence_deg,
-                                            yaw_config.coded_equivalence_deg));
-    case PieceColor::BLUE:
-      return DegToRad(ResolveEquivalenceDeg(yaw_config.blue_equivalence_deg,
-                                            yaw_config.coded_equivalence_deg));
-    case PieceColor::BROWN:
-      return DegToRad(ResolveEquivalenceDeg(yaw_config.brown_equivalence_deg,
-                                            yaw_config.coded_equivalence_deg));
-    default:
-      return 0.0;
-  }
-}
-
-std::vector<double> EquivalentYawCandidates(double base_yaw,
-                                            double period_rad) {
-  std::vector<double> candidates;
-  const auto add_candidate = [&](double yaw) {
-    const double normalized = NormalizeAngleLocal(yaw);
-    for (double existing : candidates) {
-      if (std::abs(ShortestAngleDelta(existing, normalized)) < 1e-6) {
-        return;
-      }
-    }
-    candidates.push_back(normalized);
-  };
-
-  if (period_rad <= 1e-6 || period_rad > 2.0 * CV_PI) {
-    add_candidate(base_yaw);
-    return candidates;
-  }
-  for (int k = -8; k <= 8; ++k) {
-    add_candidate(base_yaw + static_cast<double>(k) * period_rad);
-  }
-  return candidates;
-}
-
-double ChooseShortestRelativePlaceYaw(double raw_place_yaw,
-                                      double legacy_pick_yaw,
-                                      double equivalence_period_rad) {
-  const std::vector<double> candidates =
-      EquivalentYawCandidates(raw_place_yaw, equivalence_period_rad);
-  double best_yaw = NormalizeAngleLocal(raw_place_yaw);
-  double best_cost = std::numeric_limits<double>::infinity();
-
-  for (double candidate : candidates) {
-    const double cost = std::abs(ShortestAngleDelta(legacy_pick_yaw, candidate));
-    if (cost < best_cost) {
-      best_cost = cost;
-      best_yaw = candidate;
-    }
-  }
-  return best_yaw;
 }
 
 double ComputePickYaw(double previous_yaw,
@@ -221,16 +101,16 @@ double ComputePickYaw(double previous_yaw,
     return previous_yaw;
   }
   const double ratio = previous_to_pick_mm / total_distance;
-  const double delta = ShortestAngleDelta(previous_yaw, selected_place_yaw);
-  return NormalizeAngleLocal(previous_yaw + delta * ratio);
+  const double delta = ShortestYawDelta(previous_yaw, selected_place_yaw);
+  return NormalizeYaw(previous_yaw + delta * ratio);
 }
 
 double InitialYawForContinuity(const AppConfig& config) {
   if (config.execution.prepare_arm_before_vision &&
       config.execution.standby_pose.size() >= 6) {
-    return NormalizeAngleLocal(config.execution.standby_pose[5]);
+    return NormalizeYaw(config.execution.standby_pose[5]);
   }
-  return NormalizeAngleLocal(config.move_service.pick_yaw_rad);
+  return NormalizeYaw(config.move_service.pick_yaw_rad);
 }
 
 cv::Point2d InitialPositionForContinuity(const AppConfig& config) {
@@ -305,34 +185,6 @@ PathTotals SumPathTotals(const std::vector<RobotCommand>& commands) {
   return totals;
 }
 
-cv::Point2d AdjustPlaceReferenceForYawEquivalence(
-    const PlacementStep& placement,
-    double yaw_equivalence_delta_rad,
-    bool* adjusted) {
-  if (adjusted != nullptr) {
-    *adjusted = false;
-  }
-  const cv::Point2d reference(placement.board_x, placement.board_y);
-  const cv::Point2d center(placement.center_board_x, placement.center_board_y);
-  const double delta = NormalizeAngleLocal(yaw_equivalence_delta_rad);
-  if (std::abs(delta) < 1e-6) {
-    return reference;
-  }
-
-  const cv::Point2d vector(reference.x - center.x, reference.y - center.y);
-  const double cos_delta = std::cos(delta);
-  const double sin_delta = std::sin(delta);
-  const cv::Point2d rotated(
-      cos_delta * vector.x - sin_delta * vector.y,
-      sin_delta * vector.x + cos_delta * vector.y);
-  const cv::Point2d adjusted_reference(center.x + rotated.x,
-                                       center.y + rotated.y);
-  if (adjusted != nullptr) {
-    *adjusted = DistanceMm(reference, adjusted_reference) > 1e-6;
-  }
-  return adjusted_reference;
-}
-
 bool BuildCommandForPair(const AppConfig& config,
                          const calibration::TrayGridResult* tray,
                          const PlacementStep& placement,
@@ -362,30 +214,71 @@ bool BuildCommandForPair(const AppConfig& config,
     return false;
   }
 
-  const double legacy_pick_yaw =
-      NormalizeAngleLocal(config.move_service.pick_yaw_rad);
+  const double legacy_pick_yaw = NormalizeYaw(config.move_service.pick_yaw_rad);
   const double place_yaw =
-      NormalizeAngleLocal(target.yaw - placement.way * CV_PI / 2.0 + CV_PI);
-  const double equivalence_period_rad =
-      EquivalencePeriodForColor(config.strategy, config.yaw_continuity,
-                                target.color);
-  const double legacy_selected_place_yaw = ChooseShortestRelativePlaceYaw(
-      place_yaw, legacy_pick_yaw, equivalence_period_rad);
-  const double yaw_equivalence_delta =
-      ShortestAngleDelta(place_yaw, legacy_selected_place_yaw);
-  bool place_reference_adjusted = false;
+      NormalizeYaw(target.yaw - placement.way * CV_PI / 2.0 + CV_PI);
   const cv::Point2d raw_place_board(placement.board_x, placement.board_y);
-  const cv::Point2d place_board = AdjustPlaceReferenceForYawEquivalence(
-      placement, yaw_equivalence_delta, &place_reference_adjusted);
-  cv::Point2d place_mm;
-  cv::Point2d tray_pixel;
-  if (!ResolvePlaceRobotPoint(config, tray, place_board, &place_mm,
-                              &tray_pixel, error)) {
+  std::vector<YawPlacementCandidate> semantic_candidates =
+      GenerateYawPlacementCandidates(config, placement, target.color,
+                                     place_yaw, legacy_pick_yaw);
+  if (semantic_candidates.empty()) {
+    if (error != nullptr) {
+      *error = "no semantic yaw candidate was generated";
+    }
+    return false;
+  }
+
+  std::size_t preferred_index = 0;
+  double preferred_cost = std::numeric_limits<double>::infinity();
+  for (std::size_t i = 0; i < semantic_candidates.size(); ++i) {
+    const double cost =
+        std::abs(semantic_candidates[i].relative_place_yaw_rad);
+    if (cost < preferred_cost) {
+      preferred_cost = cost;
+      preferred_index = i;
+    }
+  }
+
+  std::vector<YawPlacementCandidate> resolved_candidates;
+  YawPlacementCandidate preferred_candidate;
+  bool preferred_resolved = false;
+  for (std::size_t i = 0; i < semantic_candidates.size(); ++i) {
+    YawPlacementCandidate candidate = semantic_candidates[i];
+    std::string resolve_error;
+    if (!ResolvePlaceRobotPoint(config, tray, candidate.place_board,
+                                &candidate.place_mm, nullptr,
+                                &resolve_error)) {
+      if (i == preferred_index) {
+        if (error != nullptr) {
+          *error = resolve_error;
+        }
+        return false;
+      }
+      continue;
+    }
+    if (i == preferred_index) {
+      preferred_candidate = candidate;
+      preferred_resolved = true;
+    }
+    resolved_candidates.push_back(candidate);
+  }
+  if (!preferred_resolved) {
+    if (error != nullptr) {
+      *error = "preferred semantic yaw candidate could not be resolved";
+    }
     return false;
   }
 
   const double relative_place_yaw =
-      ShortestAngleDelta(legacy_pick_yaw, legacy_selected_place_yaw);
+      preferred_candidate.relative_place_yaw_rad;
+  const double legacy_selected_place_yaw =
+      NormalizeYaw(legacy_pick_yaw + relative_place_yaw);
+  const double yaw_equivalence_delta =
+      preferred_candidate.equivalence_delta_rad;
+  const cv::Point2d place_board = preferred_candidate.place_board;
+  const cv::Point2d place_mm = preferred_candidate.place_mm;
+  const bool place_reference_adjusted =
+      preferred_candidate.place_reference_adjusted;
 
   double selected_place_yaw = legacy_selected_place_yaw;
   double pick_yaw = legacy_pick_yaw;
@@ -394,20 +287,20 @@ bool BuildCommandForPair(const AppConfig& config,
     const double previous_to_pick = DistanceMm(previous_xy, pick_mm);
     const double pick_to_place = DistanceMm(pick_mm, place_mm);
     const double nominal_place_after_continuity =
-        NormalizeAngleLocal(previous_yaw + relative_place_yaw);
+        NormalizeYaw(previous_yaw + relative_place_yaw);
     pick_yaw =
         ComputePickYaw(previous_yaw, nominal_place_after_continuity,
                        legacy_pick_yaw, previous_to_pick, pick_to_place,
                        config.yaw_continuity);
-    selected_place_yaw = NormalizeAngleLocal(pick_yaw + relative_place_yaw);
+    selected_place_yaw = NormalizeYaw(pick_yaw + relative_place_yaw);
     yaw_continuity_selected = true;
   }
 
   const double translation_mm =
       DistanceMm(previous_xy, pick_mm) + DistanceMm(pick_mm, place_mm);
   const double rotation_rad =
-      std::abs(ShortestAngleDelta(previous_yaw, pick_yaw)) +
-      std::abs(ShortestAngleDelta(pick_yaw, selected_place_yaw));
+      std::abs(ShortestYawDelta(previous_yaw, pick_yaw)) +
+      std::abs(ShortestYawDelta(pick_yaw, selected_place_yaw));
   const double score =
       WeightedPathScore(translation_mm, rotation_rad, config.path_optimization);
 
@@ -426,10 +319,12 @@ bool BuildCommandForPair(const AppConfig& config,
   command->raw_place_yaw_rad = place_yaw;
   command->place_yaw_equivalence_delta_rad = yaw_equivalence_delta;
   command->previous_yaw_rad = previous_yaw;
-  command->yaw_delta_total_rad = ShortestAngleDelta(previous_yaw, selected_place_yaw);
+  command->yaw_delta_total_rad =
+      ShortestYawDelta(previous_yaw, selected_place_yaw);
   command->path_translation_mm = translation_mm;
   command->path_rotation_rad = rotation_rad;
   command->path_score = score;
+  command->yaw_candidates = std::move(resolved_candidates);
   command->place_reference_adjusted = place_reference_adjusted;
   command->yaw_continuity_selected = yaw_continuity_selected;
   return true;

@@ -50,6 +50,7 @@ include_directories(
 add_library(letbe_core
   src/arrival_monitor.cpp
   src/motion_sequence.cpp
+  src/pick_place_waypoints.cpp
   src/robot_connection.cpp
   src/runtime_config.cpp
   src/strategy.cpp
@@ -58,6 +59,7 @@ add_library(letbe_core
   src/tray_grid_mvp.cpp
   src/vision_pipeline.cpp
   src/vision_report_io.cpp
+  src/yaw_candidates.cpp
 )
 
 add_dependencies(letbe_core
@@ -391,6 +393,17 @@ if(CATKIN_ENABLE_TESTING)
   catkin_add_gtest(test_motion_sequence test/test_motion_sequence.cpp)
   if(TARGET test_motion_sequence)
     target_link_libraries(test_motion_sequence letbe_core)
+  endif()
+
+  catkin_add_gtest(test_yaw_candidates test/test_yaw_candidates.cpp)
+  if(TARGET test_yaw_candidates)
+    target_link_libraries(test_yaw_candidates letbe_core)
+  endif()
+
+  catkin_add_gtest(test_pick_place_waypoints
+                   test/test_pick_place_waypoints.cpp)
+  if(TARGET test_pick_place_waypoints)
+    target_link_libraries(test_pick_place_waypoints letbe_core)
   endif()
 
   catkin_add_gtest(test_z_shape_reference_points test/test_z_shape_reference_points.cpp)

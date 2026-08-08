@@ -206,6 +206,14 @@ struct PlacementStep {
   int order_index = 0;
 };
 
+struct YawPlacementCandidate {
+  double relative_place_yaw_rad = 0.0;
+  double equivalence_delta_rad = 0.0;
+  cv::Point2d place_board;
+  cv::Point2d place_mm;
+  bool place_reference_adjusted = false;
+};
+
 struct RobotCommand {
   int step_index = 0;
   int original_placement_index = 0;
@@ -229,6 +237,7 @@ struct RobotCommand {
   double place_compensation_x_mm = 0.0;
   double place_compensation_y_mm = 0.0;
   double place_compensation_yaw_deg = 0.0;
+  std::vector<YawPlacementCandidate> yaw_candidates;
   bool place_reference_adjusted = false;
   bool yaw_continuity_selected = false;
   bool place_compensation_applied = false;

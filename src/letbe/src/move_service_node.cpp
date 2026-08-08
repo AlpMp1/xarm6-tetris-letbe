@@ -15,6 +15,7 @@
 #include "letbe/Move_once.h"
 #include "letbe/arrival_monitor.h"
 #include "letbe/motion_sequence.h"
+#include "letbe/pick_place_waypoints.h"
 #include "letbe/runtime_config.h"
 
 namespace letbe {
@@ -181,41 +182,13 @@ class MoveServiceNode {
                           0, ReadState());
     }
 
-    const double pick_z = EvaluateHeightModel(config_.move_service.pick_z_model,
-                                              req.x1, req.y1);
-    const double place_z = EvaluateHeightModel(
-        config_.move_service.place_z_model, req.x2, req.y2);
-    const double pick_up_z = config_.move_service.up_height_mm;
-    const double approach_z = config_.move_service.up_height_mm +
-                              config_.move_service.approach_height_delta_mm;
-    const double release_z =
-        config_.move_service.place_release_above_enabled
-            ? place_z +
-                  config_.move_service.place_release_above_delta_mm
-            : place_z;
     const double place_yaw = GuardPlaceYaw(req.angle);
 
     step->step_index = req.step_index;
     step->use_joint_transfer = req.use_joint_transfer;
-    step->poses = {
-        Pose6{req.x1, req.y1, approach_z,
-              config_.move_service.pick_roll_rad,
-              config_.move_service.pick_pitch_rad, req.pick_angle},
-        Pose6{req.x1, req.y1, pick_z, config_.move_service.pick_roll_rad,
-              config_.move_service.pick_pitch_rad, req.pick_angle},
-        Pose6{req.x1, req.y1, pick_up_z,
-              config_.move_service.pick_roll_rad,
-              config_.move_service.pick_pitch_rad, req.pick_angle},
-        Pose6{req.x2, req.y2, approach_z,
-              config_.move_service.place_roll_rad,
-              config_.move_service.place_pitch_rad, place_yaw},
-        Pose6{req.x2, req.y2, release_z,
-              config_.move_service.place_roll_rad,
-              config_.move_service.place_pitch_rad, place_yaw},
-        Pose6{req.x2, req.y2, pick_up_z,
-              config_.move_service.place_roll_rad,
-              config_.move_service.place_pitch_rad, place_yaw},
-    };
+    step->poses = BuildPickPlaceWaypoints(
+        config_.move_service, cv::Point2d(req.x1, req.y1),
+        cv::Point2d(req.x2, req.y2), req.pick_angle, place_yaw);
     if (req.use_joint_transfer) {
       for (std::size_t i = 0; i < step->transfer_joints.size(); ++i) {
         step->transfer_joints[i] = req.transfer_joints[i];
