@@ -1,0 +1,49 @@
+<launch>
+  <!--
+    批量验证当前视觉算法给出的真实吸点。
+    这个节点不会做策略放置，不开吸盘；它只：
+    1. 订阅一帧图像
+    2. 跑现有 VisionPipeline / TargetDetector
+    3. 把每个 target.pick_point 转成机器人 XY/Z
+    4. 按从上到下、从左到右移动到每个吸点上方，必要时低速下探
+  -->
+  <arg name="image_topic" default="/camera/color/image_rect_color"/>
+  <arg name="move_enable" default="true"/>
+  <arg name="move_to_standby" default="false"/>
+  <arg name="descend" default="false"/>
+  <arg name="require_expected_count" default="false"/>
+  <arg name="apply_pick_x_offset" default="true"/>
+  <arg name="fixed_z_mm" default="-99999.0"/>
+  <arg name="z_offset_mm" default="0.0"/>
+  <arg name="max_targets" default="0"/>
+  <arg name="mvvelo" default="120.0"/>
+  <arg name="mvacc" default="300.0"/>
+  <arg name="mvtime" default="0.0"/>
+  <arg name="mvradii" default="0.0"/>
+  <arg name="approach_delta_mm" default="20.0"/>
+  <arg name="pause_between_points_sec" default="0.4"/>
+  <arg name="touch_hold_sec" default="0.1"/>
+  <arg name="debug_output" default="/tmp/letbe_debug/vision_pick_verify.png"/>
+
+  <node pkg="letbe" type="vision_pick_verify_node" name="vision_pick_verify_node" output="screen">
+    <rosparam command="load" file="$(find letbe)/config/app.yaml"/>
+    <param name="camera/color_image_topic" value="$(arg image_topic)"/>
+    <param name="strategy/template_path" value="$(find letbe)/data/t.txt"/>
+    <param name="move_enable" value="$(arg move_enable)"/>
+    <param name="move_to_standby" value="$(arg move_to_standby)"/>
+    <param name="descend" value="$(arg descend)"/>
+    <param name="require_expected_count" value="$(arg require_expected_count)"/>
+    <param name="apply_pick_x_offset" value="$(arg apply_pick_x_offset)"/>
+    <param name="fixed_z_mm" value="$(arg fixed_z_mm)"/>
+    <param name="z_offset_mm" value="$(arg z_offset_mm)"/>
+    <param name="max_targets" value="$(arg max_targets)"/>
+    <param name="mvvelo" value="$(arg mvvelo)"/>
+    <param name="mvacc" value="$(arg mvacc)"/>
+    <param name="mvtime" value="$(arg mvtime)"/>
+    <param name="mvradii" value="$(arg mvradii)"/>
+    <param name="approach_delta_mm" value="$(arg approach_delta_mm)"/>
+    <param name="pause_between_points_sec" value="$(arg pause_between_points_sec)"/>
+    <param name="touch_hold_sec" value="$(arg touch_hold_sec)"/>
+    <param name="debug_output" value="$(arg debug_output)"/>
+  </node>
+</launch>

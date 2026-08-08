@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>letbe 标定工作台</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="status-bar">
+    <div class="brand">letbe 标定工作台</div>
+    <a class="nav-link" href="/run.html">正式运行</a>
+    <div class="status-pill" id="cameraStatus">camera</div>
+    <div class="status-pill" id="rectifiedStatus">rectified</div>
+    <div class="status-pill" id="xarmStatus">xArm</div>
+    <div class="status-text" id="sessionStatus">pick: - / place: -</div>
+    <div class="status-text" id="selectedStatus">selected: -</div>
+  </header>
+
+  <main class="shell">
+    <aside class="side">
+      <section class="panel">
+        <h2>相机</h2>
+        <label>color_exposure <input id="colorExposure" type="number" value="20" step="1"></label>
+        <label>color_gain <input id="colorGain" type="number" value="20" step="1"></label>
+        <div class="button-grid two">
+          <button id="startCamera">启动相机</button>
+          <button id="stopCamera">停止相机</button>
+          <button id="startRectified">启动 rectified</button>
+          <button id="stopRectified">停止 rectified</button>
+        </div>
+      </section>
+
+      <section class="panel">
+        <h2>机械臂</h2>
+        <label>IP <input id="robotIp" type="text" autocomplete="off"></label>
+        <label>安全高度 Z <input id="safeZ" type="number" value="230" step="1"></label>
+        <div class="button-grid two">
+          <button id="startXarm">启动 xArm</button>
+          <button id="stopXarm">停止 xArm</button>
+          <button id="moveStandby">回到拍照姿态</button>
+          <button id="moveSelected">移动到选中点</button>
+          <button id="writePose" class="wide">写入当前位姿</button>
+        </div>
+        <div class="pose" id="poseText">pose: -</div>
+      </section>
+    </aside>
+
+    <section class="workbench">
+      <div class="preview-row">
+        <div class="image-pane">
+          <div class="image-title">实时图</div>
+          <img id="liveImage" alt="latest camera frame">
+        </div>
+        <div class="image-pane">
+          <div class="image-title">调试图</div>
+          <img id="debugImage" alt="latest debug frame">
+        </div>
+      </div>
+
+      <nav class="tabs">
+        <button class="active" data-tab="pickTab">取料区</button>
+        <button data-tab="placeTab">放置区</button>
+        <button data-tab="fitTab">拟合结果</button>
+      </nav>
+
+      <section class="tab active" id="pickTab">
+        <div class="toolbar">
+          <button id="createPick">创建取料目录</button>
+          <label>像素方式
+            <select id="pickPixelMethod">
+              <option value="square">正方形顶面（原方案）</option>
+              <option value="circle_middle">三孔中间圆（15帧）</option>
+            </select>
+          </label>
+          <label>轮次 <input id="pickRound" type="number" value="1" min="1" step="1"></label>
+          <label>起始编号 <input id="pickStartLabel" type="text" value="p01"></label>
+          <label id="pickCountField">点数 <input id="pickCount" type="number" value="5" min="1" step="1"></label>
+          <button id="saveCapture">保存当前帧</button>
+          <button id="fitPick">拟合取料</button>
+          <button id="writePickConfig">写入取料矩阵</button>
+        </div>
+        <details class="hsv" id="squareHsvPanel" open>
+          <summary>HSV 顶面精修</summary>
+          <div class="hsv-grid">
+            <label><input id="topFaceEnabled" type="checkbox" checked> 启用</label>
+            <label>fallback <input id="fallbackRect" type="checkbox"></label>
+            <label>roi_expand <input id="roiExpand" type="number" value="10"></label>
+            <label>v_percentile <input id="topVPercentile" type="number" value="65"></label>
+            <label>v_offset <input id="topVOffset" type="number" value="5"></label>
+            <label>s_min <input id="topSMin" type="number" value="20"></label>
+            <label>s_max <input id="topSMax" type="number" value="255"></label>
+            <label>h_min <input id="topHMin" type="number" value="-1"></label>
+            <label>h_max <input id="topHMax" type="number" value="-1"></label>
+            <label>open <input id="topOpen" type="number" value="3"></label>
+            <label>close <input id="topClose" type="number" value="7"></label>
+            <label>area_min <input id="topAreaMin" type="number" value="0.35" step="0.01"></label>
+            <label>area_max <input id="topAreaMax" type="number" value="1.05" step="0.01"></label>
+            <label>ratio_min <input id="topRatioMin" type="number" value="0.60" step="0.01"></label>
+            <label>ratio_max <input id="topRatioMax" type="number" value="1.60" step="0.01"></label>
+          </div>
+        </details>
+        <div class="table-wrap"><table id="pickTable"></table></div>
+      </section>
+
+      <section class="tab" id="placeTab">
+        <div class="place-layout">
+          <div class="place-card legacy-place-card">
+            <div class="toolbar">
+              <button id="createPlace">创建放置目录</button>
+              <button id="initPlace">默认 9 点</button>
+              <label>编号 <input id="placeLabel" type="text" value="p01"></label>
+              <label>board x <input id="placeX" type="number" value="0" step="0.5"></label>
+              <label>board y <input id="placeY" type="number" value="0" step="0.5"></label>
+              <button id="savePlaceCoord">保存坐标</button>
+              <button id="fitPlace">拟合放置</button>
+              <button id="writePlaceConfig">写入放置矩阵</button>
+            </div>
+            <div class="table-wrap"><table id="placeTable"></table></div>
+          </div>
+          <div class="place-card tray-verify-card">
+            <h2>视觉托盘验证</h2>
+            <button id="captureTrayVerify">拍照并识别托盘</button>
+            <div id="trayVerifyStatus" class="tray-verify-status">尚未识别</div>
+            <div class="tray-verify-inputs">
+              <label>托盘 X（向左）
+                <input id="trayGridX" type="number" value="0" min="0" max="9" step="1">
+              </label>
+              <label>托盘 Y（向上）
+                <input id="trayGridY" type="number" value="0" min="0" max="13" step="1">
+              </label>
+              <label>下降间隙 mm
+                <input id="trayClearance" type="number" value="10" min="0.1" step="0.5">
+              </label>
+            </div>
+            <div class="button-row">
+              <button id="moveTraySafe" disabled>移动到点上方</button>
+              <button id="descendTrayVerify" disabled>下降验证</button>
+            </div>
+            <div class="hint">先到安全高度，确认后再下降；验证过程不会开启吸盘。</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="tab" id="fitTab">
+        <div class="fit-grid">
+          <pre id="pickFit">pick fit: -</pre>
+          <pre id="placeFit">place fit: -</pre>
+        </div>
+      </section>
+
+      <section class="logs">
+        <h2>日志</h2>
+        <div id="logs"></div>
+      </section>
+    </section>
+  </main>
+
+  <script src="/app.js"></script>
+</body>
+</html>

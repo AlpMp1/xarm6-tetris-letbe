@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>letbe 正式运行控制台</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="status-bar">
+    <div class="brand">letbe 正式运行控制台</div>
+    <a class="nav-link" href="/index.html">标定工作台</a>
+    <div class="status-pill" id="cameraStatus">camera</div>
+    <div class="status-pill" id="rectifiedStatus">rectified</div>
+    <div class="status-pill" id="xarmStatus">xArm</div>
+    <div class="status-pill" id="runtimeStatus">runtime</div>
+    <div class="status-text" id="configStatus">config: -</div>
+  </header>
+
+  <main class="shell run-shell">
+    <aside class="side">
+      <section class="panel">
+        <h2>相机</h2>
+        <label>曝光（color_exposure）<input id="colorExposure" type="number" value="15" min="0" step="1"></label>
+        <label>增益（color_gain）<input id="colorGain" type="number" value="15" min="0" step="1"></label>
+        <div class="button-grid two">
+          <button id="startCamera">启动相机</button>
+          <button id="stopCamera">停止相机</button>
+          <button id="startRectified">启动去畸变图</button>
+          <button id="stopRectified">停止去畸变图</button>
+        </div>
+      </section>
+
+      <section class="panel">
+        <h2>机械臂</h2>
+        <label>IP（robot/ip）<input id="robotIp" type="text" autocomplete="off"></label>
+        <div class="button-grid two">
+          <button id="startXarm">启动 xArm</button>
+          <button id="stopXarm">停止 xArm</button>
+          <button id="moveStandby" class="wide">回到拍照位姿</button>
+        </div>
+        <div class="pose" id="poseText">pose: -</div>
+      </section>
+
+      <section class="panel">
+        <h2>运行进程</h2>
+        <div class="runtime-card" id="runtimeText">未运行</div>
+        <div class="button-grid">
+          <button id="stopRuntime">停止当前运行</button>
+        </div>
+      </section>
+    </aside>
+
+    <section class="workbench">
+      <div class="preview-row compact">
+        <div class="image-pane">
+          <div class="image-title">实时图</div>
+          <img id="liveImage" alt="latest camera frame">
+        </div>
+        <div class="image-pane">
+          <div class="image-title">调试图</div>
+          <img id="debugImage" alt="latest debug frame">
+        </div>
+      </div>
+
+      <section class="panel run-actions">
+        <div class="placement-source-card">
+          <div>
+            <h2>放置坐标来源</h2>
+            <label class="switch-row">
+              <input id="useVisualTray" type="checkbox"
+                     data-path="execution/use_visual_tray" data-type="bool">
+              使用视觉识别托盘
+            </label>
+          </div>
+          <div>
+            <div id="placementSourceState" class="source-state">当前：静态放置标定</div>
+            <div id="visualTrayWarning" class="source-warning" hidden>
+              托盘识别失败时禁止运行，不会回退旧坐标。
+            </div>
+          </div>
+        </div>
+        <div class="run-card">
+          <h2>必选运行</h2>
+          <p>保存当前参数后启动必选流程，继续使用原来的视觉确认窗口。</p>
+          <button id="startRequired" class="primary">运行必选任务</button>
+        </div>
+        <div class="run-card">
+          <h2>进阶运行</h2>
+          <label>目标数量（execution/advanced_expected_total）
+            <input id="advancedTotal" type="number" min="1" max="35" step="1" placeholder="1-35">
+          </label>
+          <div class="color-buttons" id="colorButtons"></div>
+          <div class="order-box" id="advancedOrder">颜色顺序为空</div>
+          <div class="button-row">
+            <button id="useRecommendedOrder">推荐全颜色</button>
+            <button id="deleteColor">删除最后一个</button>
+            <button id="clearColors">清空</button>
+          </div>
+          <p>颜色顺序（execution/advanced_color_order）是颜色优先级，至少覆盖现场会出现的颜色。</p>
+          <button id="startAdvanced" class="primary">运行进阶任务</button>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="param-head">
+          <div>
+            <h2>运行参数</h2>
+            <div class="hint">中文说明后括号内是配置文件参数名。</div>
+          </div>
+          <div class="button-row">
+            <button id="reloadConfig">重新读取参数</button>
+            <button id="saveConfig">保存参数</button>
+            <button id="startVisionCheck">视觉预检运行</button>
+          </div>
+        </div>
+        <div id="paramsRoot" class="params-root"></div>
+      </section>
+
+      <section class="logs">
+        <h2>日志</h2>
+        <div id="logs"></div>
+      </section>
+    </section>
+  </main>
+
+  <script src="/run.js"></script>
+</body>
+</html>

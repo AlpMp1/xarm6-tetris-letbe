@@ -1,0 +1,20 @@
+<launch>
+  <!--
+    只跑视觉调试链路：订阅 Gemini 335 rectified 彩色图，只弹一个 annotated 窗口。
+    默认不连续保存；窗口获得焦点后按 ENTER 保存一次完整视觉报告图。
+    保存阶段包括 raw/working/kmeans/gray/otsu/inverted/final_mask/topface/annotated。
+  -->
+  <arg name="image_topic" default="/camera/color/image_rect_color"/>
+  <arg name="save_every_n_frames" default="0"/>
+  <arg name="show_window" default="true"/>
+  <arg name="manual_save_on_enter" default="true"/>
+
+  <node pkg="letbe" type="vision_debug_node" name="vision_debug_node" output="screen">
+    <rosparam command="load" file="$(find letbe)/config/app.yaml"/>
+    <param name="camera/color_image_topic" value="$(arg image_topic)"/>
+    <param name="strategy/template_path" value="$(find letbe)/data/t.txt"/>
+    <param name="save_every_n_frames" value="$(arg save_every_n_frames)"/>
+    <param name="show_window" value="$(arg show_window)"/>
+    <param name="manual_save_on_enter" value="$(arg manual_save_on_enter)"/>
+  </node>
+</launch>

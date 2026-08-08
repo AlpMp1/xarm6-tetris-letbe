@@ -1,0 +1,1197 @@
+#include <cmath>
+#include <algorithm>
+#include <cctype>
+#include <exception>
+#include <fstream>
+#include <filesystem>
+#include <iomanip>
+#include <iostream>
+#include <memory>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include <cv_bridge/cv_bridge.h>
+#include <image_transport/image_transport.h>
+#include <opencv2/highgui.hpp>
+#include <opencv2/imgproc.hpp>
+#include <ros/ros.h>
+#include <sensor_msgs/image_encodings.h>
+#include <xarm_msgs/ClearErr.h>
+#include <xarm_msgs/Move.h>
+#include <xarm_msgs/SetAxis.h>
+#include <xarm_msgs/SetInt16.h>
+
+#include "letbe/Move_once.h"
+#include "letbe/runtime_config.h"
+#include "letbe/vision_pipeline.h"
+
+namespace letbe {
+namespace {
+
+enum class PlannerStage {
+  kRequiredWaitVision,
+  kAdvancedWaitVision,
+  kDone,
+};
+
+constexpr double kRadToDeg = 180.0 / 3.14159265358979323846;
+
+double SecondsSince(const ros::WallTime& start) {
+  return (ros::WallTime::now() - start).toSec();
+}
+
+std::string FormatSeconds(double seconds) {
+  std::ostringstream oss;
+  oss << std::fixed << std::setprecision(3) << seconds << "s";
+  return oss.str();
+}
+
+double DegreesToRadians(double degrees) {
+  constexpr double kPi = 3.14159265358979323846;
+  return degrees * kPi / 180.0;
+}
+
+std::string Stamp() {
+  std::ostringstream oss;
+  oss << ros::Time::now().toNSec();
+  return oss.str();
+}
+
+std::string SanitizeFileToken(std::string token) {
+  for (char& ch : token) {
+    const bool safe = std::isalnum(static_cast<unsigned char>(ch)) ||
+                      ch == '_' || ch == '-';
+    if (!safe) {
+      ch = '_';
+    }
+  }
+  return token.empty() ? "run" : token;
+}
+
+int DisplayStepIndex(int zero_based_step_index) {
+  return zero_based_step_index + 1;
+}
+
+std::string BuildCommandSummary(const std::vector<RobotCommand>& commands,
+                                bool include_path_cost) {
+  std::ostringstream oss;
+  oss << std::fixed << std::setprecision(2);
+  for (const auto& command : commands) {
+    oss << "step=" << DisplayStepIndex(command.step_index) << " color="
+        << PieceColorToString(command.placement.color) << " board=("
+        << command.place_board.x << "," << command.place_board.y << ")"
+        << " pick_ref="
+        << (command.target.stable_pick_point_selected ? "stable" : "legacy")
+        << " place_ref="
+        << (command.placement.stable_place_reference_selected ? "stable" : "legacy")
+        << " pick_mm=(" << command.pick_mm.x << "," << command.pick_mm.y << ")"
+        << " place_mm=(" << command.place_mm.x << "," << command.place_mm.y << ")"
+        << " pick_yaw=" << command.pick_yaw_rad
+        << " place_yaw=" << command.place_yaw_rad
+        << " yaw_eq_delta=" << command.place_yaw_equivalence_delta_rad
+        << " yaw_delta=" << command.yaw_delta_total_rad
+        << " place_ref_adjusted="
+        << (command.place_reference_adjusted ? "true" : "false")
+        << " place_comp=(" << command.place_compensation_x_mm << ","
+        << command.place_compensation_y_mm << ","
+        << command.place_compensation_yaw_deg << "deg)"
+        << " yaw_mode="
+        << (command.yaw_continuity_selected ? "continuous" : "legacy");
+    if (include_path_cost) {
+      oss << " original_step=" << DisplayStepIndex(command.original_placement_index)
+          << " target_rank=" << command.target_pool_index
+          << " raw_board=(" << command.raw_place_board.x << ","
+          << command.raw_place_board.y << ")"
+          << " path_trans=" << command.path_translation_mm
+          << " path_rot=" << command.path_rotation_rad
+          << " path_score=" << command.path_score
+          << " path_score_sum=" << command.path_cumulative_score;
+    }
+    oss << "\n";
+  }
+  return oss.str();
+}
+
+double PercentChange(double baseline, double selected) {
+  if (std::abs(baseline) < 1e-9) {
+    return 0.0;
+  }
+  return (selected - baseline) * 100.0 / baseline;
+}
+
+std::string BuildPathOptimizationSummary(const PathOptimizationReport& report) {
+  std::ostringstream oss;
+  oss << std::fixed << std::setprecision(2);
+  oss << "path optimization: mode=" << report.mode
+      << ", enabled=" << (report.enabled ? "true" : "false")
+      << ", beam_width=" << report.beam_width
+      << ", expanded_states=" << report.expanded_states
+      << ", legacy={translation=" << report.legacy_translation_mm
+      << "mm, rotation=" << report.legacy_rotation_rad
+      << "rad, score=" << report.legacy_score << "}"
+      << ", selected={translation=" << report.selected_translation_mm
+      << "mm, rotation=" << report.selected_rotation_rad
+      << "rad, score=" << report.selected_score << "}"
+      << ", improvement={translation="
+      << PercentChange(report.legacy_translation_mm,
+                       report.selected_translation_mm)
+      << "%, rotation="
+      << PercentChange(report.legacy_rotation_rad,
+                       report.selected_rotation_rad)
+      << "%, score="
+      << PercentChange(report.legacy_score, report.selected_score) << "%}";
+  return oss.str();
+}
+
+std::string Trim(const std::string& input) {
+  const auto first = input.find_first_not_of(" \t\r\n");
+  if (first == std::string::npos) {
+    return "";
+  }
+  const auto last = input.find_last_not_of(" \t\r\n");
+  return input.substr(first, last - first + 1);
+}
+
+std::string NormalizeToken(std::string token) {
+  token = Trim(token);
+  std::transform(token.begin(), token.end(), token.begin(),
+                 [](unsigned char ch) {
+                   if (ch == '-' || ch == '_' || ch == '/' || ch == ',') {
+                     return ' ';
+                   }
+                   return static_cast<char>(std::toupper(ch));
+                 });
+  return Trim(token);
+}
+
+std::vector<std::string> SplitOrderTokens(std::string input) {
+  for (char& ch : input) {
+    if (ch == ',' || ch == ';' || ch == '>' || ch == '-' || ch == '/' ||
+        ch == '|') {
+      ch = ' ';
+    }
+  }
+  std::istringstream iss(input);
+  std::vector<std::string> tokens;
+  std::string token;
+  while (iss >> token) {
+    tokens.push_back(token);
+  }
+  return tokens;
+}
+
+bool ParseColorToken(const std::string& token, PieceColor* color) {
+  if (color == nullptr) {
+    return false;
+  }
+  const std::string normalized = NormalizeToken(token);
+  if (normalized == "Y" || normalized == "YELLOW" || token == "黄" ||
+      token == "黄色") {
+    *color = PieceColor::YELLOW;
+    return true;
+  }
+  if (normalized == "P" || normalized == "PURPLE" || token == "紫" ||
+      token == "紫色") {
+    *color = PieceColor::PURPLE;
+    return true;
+  }
+  if (normalized == "G" || normalized == "GREEN" || token == "绿" ||
+      token == "绿色") {
+    *color = PieceColor::GREEN;
+    return true;
+  }
+  if (normalized == "BL" || normalized == "BLUE" || token == "蓝" ||
+      token == "蓝色") {
+    *color = PieceColor::BLUE;
+    return true;
+  }
+  if (normalized == "O" || normalized == "ORANGE" || token == "橙" ||
+      token == "橙色") {
+    *color = PieceColor::ORANGE;
+    return true;
+  }
+  if (normalized == "BR" || normalized == "BROWN" || token == "棕" ||
+      token == "棕色") {
+    *color = PieceColor::BROWN;
+    return true;
+  }
+  if (normalized == "R" || normalized == "RED" || token == "红" ||
+      token == "红色") {
+    *color = PieceColor::RED;
+    return true;
+  }
+  return false;
+}
+
+std::string FormatColorOrder(const std::vector<PieceColor>& order) {
+  std::ostringstream oss;
+  for (size_t i = 0; i < order.size(); ++i) {
+    if (i > 0) {
+      oss << " -> ";
+    }
+    oss << PieceColorToString(order[i]);
+  }
+  return oss.str();
+}
+
+bool ReadOperatorLine(const std::string& prompt, std::string* line) {
+  if (line == nullptr) {
+    return false;
+  }
+  std::cout << prompt << std::flush;
+  std::ifstream tty("/dev/tty");
+  if (tty.is_open()) {
+    return static_cast<bool>(std::getline(tty, *line));
+  }
+  return static_cast<bool>(std::getline(std::cin, *line));
+}
+
+}  // namespace
+
+class PlannerNode {
+ public:
+  PlannerNode() : nh_(), pnh_("~"), image_transport_(nh_) {}
+
+  bool Init() {
+    std::string error;
+    if (!LoadConfig(pnh_, &config_, &error)) {
+      ROS_ERROR_STREAM("failed to load config: " << error);
+      return false;
+    }
+    ROS_INFO_STREAM("planner_node config: " << DescribeConfig(config_));
+    ROS_WARN_STREAM("placement coordinate source: "
+                    << (config_.execution.use_visual_tray
+                            ? "visual tray (strict, no static fallback)"
+                            : "static place_transform"));
+    vision_window_confirmed_ = !config_.execution.wait_for_vision_window_confirm;
+    if (config_.execution.wait_for_vision_window_confirm) {
+      ROS_INFO_STREAM("vision confirmation window enabled: close window '"
+                      << config_.execution.vision_confirm_window_name
+                      << "' to start execution");
+    }
+
+    pipeline_ = std::make_unique<VisionPipeline>(config_);
+    if (!pipeline_->Initialize(&error)) {
+      ROS_ERROR_STREAM("failed to initialize vision pipeline: " << error);
+      return false;
+    }
+
+    if (!config_.execution.dry_run) {
+      move_once_client_ = nh_.serviceClient<letbe::Move_once>(
+          config_.execution.move_service_name);
+      go_home_client_ =
+          nh_.serviceClient<xarm_msgs::Move>(config_.move_service.go_home_service);
+      clear_err_client_ = nh_.serviceClient<xarm_msgs::ClearErr>(
+          config_.move_service.clear_err_service);
+      motion_ctrl_client_ = nh_.serviceClient<xarm_msgs::SetAxis>(
+          config_.move_service.motion_ctrl_service);
+      set_mode_client_ = nh_.serviceClient<xarm_msgs::SetInt16>(
+          config_.move_service.set_mode_service);
+      set_state_client_ = nh_.serviceClient<xarm_msgs::SetInt16>(
+          config_.move_service.set_state_service);
+      if (config_.execution.prepare_arm_before_vision ||
+          config_.execution.prepare_arm_before_execute) {
+        prepare_move_client_ =
+            nh_.serviceClient<xarm_msgs::Move>(config_.execution.prepare_move_service_name);
+      }
+    }
+
+    if (config_.execution.task_entry_mode == "advanced") {
+      stage_ = PlannerStage::kAdvancedWaitVision;
+      if (!ConfigureAdvancedTaskFromConfig() && !ConfigureAdvancedTask()) {
+        ROS_WARN("advanced task setup cancelled");
+        return false;
+      }
+      ResetVisionConfirmation();
+      if (!PrepareAdvancedVisionPose()) {
+        return false;
+      }
+      ROS_WARN("advanced entry mode armed; wait for the confirmation window, then close it or press SPACE/ENTER/q to execute");
+    } else {
+      stage_ = PlannerStage::kRequiredWaitVision;
+      if (!config_.execution.dry_run && config_.execution.go_home_before_vision) {
+        if (!PrepareXArmForMotion("before vision go_home") ||
+            !CallGoHome("before vision")) {
+          return false;
+        }
+      }
+      if (!config_.execution.dry_run &&
+          config_.execution.prepare_arm_before_vision &&
+          !PrepareArm("before vision")) {
+        return false;
+      }
+    }
+
+    annotated_pub_ = image_transport_.advertise("/letbe/vision/annotated", 1);
+    image_sub_ = image_transport_.subscribe(
+        config_.camera.color_image_topic, 1, &PlannerNode::ImageCallback, this);
+    return true;
+  }
+
+ private:
+  // The callback is intentionally strict:
+  // 1. decode the frame
+  // 2. ask VisionPipeline for structured facts
+  // 3. enforce the 35-piece gate
+  // 4. only then decide whether to execute
+  void ImageCallback(const sensor_msgs::ImageConstPtr& msg) {
+    if (running_) {
+      return;
+    }
+    if (stage_ == PlannerStage::kDone) {
+      return;
+    }
+    if (stage_ != PlannerStage::kRequiredWaitVision &&
+        stage_ != PlannerStage::kAdvancedWaitVision) {
+      return;
+    }
+
+    running_ = true;
+    struct FlagReset {
+      bool* flag;
+      ~FlagReset() { *flag = false; }
+    } guard{&running_};
+
+    cv_bridge::CvImageConstPtr cv_ptr;
+    try {
+      cv_ptr = cv_bridge::toCvShare(msg, sensor_msgs::image_encodings::BGR8);
+    } catch (const cv_bridge::Exception& e) {
+      ROS_ERROR_STREAM("cv_bridge conversion failed: " << e.what());
+      return;
+    }
+
+    const bool advanced_stage = stage_ == PlannerStage::kAdvancedWaitVision;
+    const int expected_total = CurrentExpectedTotal();
+    VisionResult result;
+    std::string error;
+    const ros::WallTime vision_start = ros::WallTime::now();
+    const bool process_ok = advanced_stage
+                                ? pipeline_->ProcessAdvanced(
+                                      cv_ptr->image, advanced_expected_total_,
+                                      advanced_color_order_, &result, &error)
+                                : pipeline_->Process(cv_ptr->image, &result, &error);
+    const double vision_process_sec = SecondsSince(vision_start);
+    if (!result.annotated.empty()) {
+      annotated_pub_.publish(cv_bridge::CvImage(
+          msg->header, sensor_msgs::image_encodings::BGR8,
+          result.annotated).toImageMsg());
+    }
+    SaveDebugImages(result);
+    const bool vision_confirmation_pending =
+        config_.execution.wait_for_vision_window_confirm &&
+        !vision_window_confirmed_;
+    if (vision_confirmation_pending) {
+      UpdateVisionConfirmWindow(result);
+    }
+    if (!process_ok) {
+      ROS_ERROR_STREAM("vision pipeline failed: " << error);
+      return;
+    }
+
+    ROS_INFO_STREAM_THROTTLE(
+        1.0, "current detected count: " << result.total_targets << "/"
+                              << expected_total
+                              << (advanced_stage ? " [advanced]" : " [required]")
+                              << ", placement_source="
+                              << (result.tray_vision_enabled
+                                      ? "visual_tray"
+                                      : "static_place_transform")
+                              << (result.tray_vision_enabled
+                                      ? ", tray=" + result.tray_status +
+                                            ", tray_points=" +
+                                            std::to_string(result.tray_point_count) +
+                                            "/140, tray_residual_px=" +
+                                            std::to_string(
+                                                result.tray_max_grid_residual_px)
+                                      : ""));
+
+    if (!result.execution_ready) {
+      ROS_WARN_STREAM_THROTTLE(
+          1.0, "execution blocked by vision gate: " << result.gate.block_reason
+               << ", refined=" << result.gate.refinement_succeeded << "/"
+               << result.gate.total_targets);
+      return;
+    }
+
+    if (vision_confirmation_pending) {
+      return;
+    }
+
+    // This gate is part of the project contract, not a temporary heuristic.
+    // If the frame is incomplete, we would rather wait than drive the robot with
+    // a half-trusted scene interpretation.
+    if (result.total_targets != expected_total) {
+      ROS_WARN_STREAM_THROTTLE(
+          1.0, "execution gate not met yet, detected " << result.total_targets
+                                                       << " pieces but need "
+                                                       << expected_total);
+      return;
+    }
+
+    ApplyRequiredPlaceStepCompensation(!advanced_stage, &result.commands);
+    ROS_INFO_STREAM((advanced_stage ? "advanced" : "required")
+                    << " gate passed, planner produced "
+                    << result.placements.size() << " steps"
+                    << ", vision_process="
+                    << FormatSeconds(vision_process_sec));
+    if (config_.path_optimization.log_summary) {
+      ROS_INFO_STREAM(BuildPathOptimizationSummary(result.path_optimization));
+    }
+    ROS_INFO_STREAM("\n" << BuildCommandSummary(
+                        result.commands,
+                        config_.path_optimization.log_each_step));
+
+    if (config_.execution.dry_run) {
+      ROS_INFO("dry_run=true, skipping robot execution");
+      FinishStageAfterPlan(advanced_stage);
+      return;
+    }
+
+    if (config_.execution.go_home_after_analysis && !CallGoHome("after analysis")) {
+      return;
+    }
+
+    if (config_.execution.prepare_arm_before_execute &&
+        !PrepareArm("before execution")) {
+      return;
+    }
+
+    StartTimingReport(advanced_stage, result);
+    for (const RobotCommand& command : result.commands) {
+      if (!CallMoveOnce(command)) {
+        FinishTimingReport(false,
+                           "step_" + std::to_string(DisplayStepIndex(
+                                         command.step_index)) +
+                               "_failed");
+        ROS_ERROR_STREAM("execution failed at step "
+                         << DisplayStepIndex(command.step_index));
+        return;
+      }
+    }
+    FinishTimingReport(true, "completed");
+
+    ROS_INFO_STREAM((advanced_stage ? "advanced" : "required")
+                    << " execution completed");
+    if (config_.execution.go_home_after_finish) {
+      CallGoHome("after finish");
+    }
+    FinishStageAfterPlan(advanced_stage);
+  }
+
+  int CurrentExpectedTotal() const {
+    return stage_ == PlannerStage::kAdvancedWaitVision
+               ? advanced_expected_total_
+               : config_.vision.expected_total_targets;
+  }
+
+  void FinishStageAfterPlan(bool advanced_stage) {
+    if (advanced_stage) {
+      ROS_INFO("advanced task finished; planner will stop processing frames");
+      stage_ = PlannerStage::kDone;
+      run_completed_ = true;
+      return;
+    }
+
+    if (!PromptAndPrepareAdvanced()) {
+      stage_ = PlannerStage::kDone;
+      run_completed_ = true;
+      return;
+    }
+    ResetVisionConfirmation();
+    stage_ = PlannerStage::kAdvancedWaitVision;
+    run_completed_ = false;
+    ROS_WARN("advanced task armed; wait for the confirmation window, then close it or press SPACE/ENTER/q to execute");
+  }
+
+  void ApplyRequiredPlaceStepCompensation(bool required_stage,
+                                          std::vector<RobotCommand>* commands) const {
+    if (!required_stage || commands == nullptr) {
+      return;
+    }
+    for (RobotCommand& command : *commands) {
+      const int step_number = DisplayStepIndex(command.step_index);
+      if (step_number < 1 ||
+          step_number > static_cast<int>(
+                            config_.required_step_place_compensation.size())) {
+        continue;
+      }
+      const StepPlaceCompensation& compensation =
+          config_.required_step_place_compensation[static_cast<size_t>(
+              step_number - 1)];
+      command.place_compensation_x_mm = compensation.x_mm;
+      command.place_compensation_y_mm = compensation.y_mm;
+      command.place_compensation_yaw_deg = compensation.yaw_deg;
+      command.place_compensation_applied =
+          std::abs(compensation.x_mm) > 1e-9 ||
+          std::abs(compensation.y_mm) > 1e-9 ||
+          std::abs(compensation.yaw_deg) > 1e-9;
+      command.place_mm.x += compensation.x_mm;
+      command.place_mm.y += compensation.y_mm;
+      command.place_yaw_rad += DegreesToRadians(compensation.yaw_deg);
+      if (command.place_compensation_applied) {
+        ROS_WARN_STREAM("required place compensation applied: step="
+                        << step_number
+                        << ", dx_mm=" << compensation.x_mm
+                        << ", dy_mm=" << compensation.y_mm
+                        << ", dyaw_deg=" << compensation.yaw_deg
+                        << ", final_place_mm=(" << command.place_mm.x << ","
+                        << command.place_mm.y << ")"
+                        << ", final_place_yaw_rad=" << command.place_yaw_rad);
+      }
+    }
+  }
+
+  bool PromptAndPrepareAdvanced() {
+    ROS_WARN("Required task completed. Enter advanced task? [Y/N]");
+    std::string answer;
+    if (!ReadOperatorLine(
+            "\nRequired task completed. Enter advanced task? [Y/N]: ",
+            &answer)) {
+      ROS_WARN("stdin closed; advanced task skipped");
+      return false;
+    }
+    answer = NormalizeToken(answer);
+    if (answer != "Y" && answer != "YES") {
+      ROS_INFO("advanced task skipped by operator");
+      return false;
+    }
+
+    if (!ConfigureAdvancedTask()) {
+      ROS_WARN("advanced task setup cancelled");
+      return false;
+    }
+
+    return PrepareAdvancedVisionPose();
+  }
+
+  bool ConfigureAdvancedTask() {
+    if (!ReadAdvancedExpectedTotal() || !ReadAdvancedColorOrder()) {
+      return false;
+    }
+
+    ROS_WARN_STREAM("advanced task configured: expected_total="
+                    << advanced_expected_total_
+                    << ", color_order="
+                    << FormatColorOrder(advanced_color_order_));
+    return true;
+  }
+
+  bool ConfigureAdvancedTaskFromConfig() {
+    if (config_.execution.advanced_expected_total <= 0 &&
+        config_.execution.advanced_color_order.empty()) {
+      return false;
+    }
+    if (config_.execution.advanced_expected_total < 1 ||
+        config_.execution.advanced_expected_total > 35) {
+      ROS_ERROR("execution/advanced_expected_total must be 1..35 for non-interactive advanced mode");
+      return false;
+    }
+
+    std::vector<PieceColor> parsed;
+    parsed.reserve(config_.execution.advanced_color_order.size());
+    for (const std::string& token : config_.execution.advanced_color_order) {
+      PieceColor color = PieceColor::UNKNOWN;
+      if (!ParseColorToken(token, &color)) {
+        ROS_ERROR_STREAM("invalid execution/advanced_color_order token: " << token);
+        return false;
+      }
+      parsed.push_back(color);
+    }
+    if (parsed.empty()) {
+      ROS_ERROR("execution/advanced_color_order must not be empty for non-interactive advanced mode");
+      return false;
+    }
+
+    advanced_expected_total_ = config_.execution.advanced_expected_total;
+    advanced_color_order_ = parsed;
+    ROS_WARN_STREAM("advanced task configured from params: expected_total="
+                    << advanced_expected_total_
+                    << ", color_order="
+                    << FormatColorOrder(advanced_color_order_));
+    return true;
+  }
+
+  bool PrepareAdvancedVisionPose() {
+    if (!config_.execution.dry_run) {
+      if (!PrepareXArmForMotion("before advanced vision go_home") ||
+          !CallGoHome("before advanced vision")) {
+        return false;
+      }
+      if (config_.execution.prepare_arm_before_vision &&
+          !PrepareArm("before advanced vision")) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  bool ReadAdvancedExpectedTotal() {
+    while (ros::ok()) {
+      std::string line;
+      if (!ReadOperatorLine(
+              "Advanced expected total targets (1-35, or N to cancel): ",
+              &line)) {
+        return false;
+      }
+      const std::string normalized = NormalizeToken(line);
+      if (normalized == "N" || normalized == "NO" || normalized == "CANCEL") {
+        return false;
+      }
+      try {
+        const int value = std::stoi(Trim(line));
+        if (value >= 1 && value <= 35) {
+          advanced_expected_total_ = value;
+          return true;
+        }
+      } catch (const std::exception&) {
+      }
+      ROS_WARN("invalid advanced expected total; enter an integer from 1 to 35");
+    }
+    return false;
+  }
+
+  bool ReadAdvancedColorOrder() {
+    ROS_WARN("Enter advanced color/type order using log color names. Recommended: include all 7 colors; colors with count=0 will be skipped.");
+    ROS_WARN("Available: RED,BROWN,YELLOW,PURPLE,GREEN,BLUE,ORANGE");
+    while (ros::ok()) {
+      std::string line;
+      if (!ReadOperatorLine("Advanced color order: ", &line)) {
+        return false;
+      }
+      if (NormalizeToken(line) == "N" || NormalizeToken(line) == "CANCEL") {
+        return false;
+      }
+      const std::vector<std::string> tokens = SplitOrderTokens(line);
+      std::vector<PieceColor> parsed;
+      bool ok = true;
+      for (const std::string& token : tokens) {
+        PieceColor color = PieceColor::UNKNOWN;
+        if (!ParseColorToken(token, &color)) {
+          ROS_WARN_STREAM("invalid color token in advanced order: " << token);
+          ok = false;
+          break;
+        }
+        parsed.push_back(color);
+      }
+      if (ok && !parsed.empty()) {
+        advanced_color_order_ = parsed;
+        return true;
+      }
+      ROS_WARN("invalid advanced order; example: RED,BROWN,YELLOW,PURPLE,GREEN,BLUE,ORANGE");
+    }
+    return false;
+  }
+
+  void ResetVisionConfirmation() {
+    SafeDestroyVisionWindow("resetting vision confirmation");
+    vision_window_confirmed_ = !config_.execution.wait_for_vision_window_confirm;
+    vision_window_closed_ = false;
+    vision_window_created_ = false;
+    vision_window_ever_visible_ = false;
+    vision_window_property_warned_ = false;
+    vision_confirm_frame_count_ = 0;
+  }
+
+  void SafeDestroyVisionWindow(const std::string& reason) {
+    if (!vision_window_created_) {
+      return;
+    }
+    try {
+      cv::destroyWindow(config_.execution.vision_confirm_window_name);
+    } catch (const cv::Exception& e) {
+      ROS_WARN_STREAM("failed to destroy vision confirmation window while "
+                      << reason << ": " << e.what());
+    }
+    vision_window_created_ = false;
+  }
+
+  bool PrepareArm(const std::string& reason) {
+    xarm_msgs::Move service;
+    service.request.mvacc = static_cast<float>(config_.execution.prepare_mvacc);
+    service.request.mvvelo = static_cast<float>(config_.execution.prepare_mvvelo);
+    service.request.mvtime = static_cast<float>(config_.execution.prepare_mvtime);
+    service.request.mvradii = static_cast<float>(config_.execution.prepare_mvradii);
+    service.request.pose = config_.execution.standby_pose;
+    nh_.setParam(config_.move_service.wait_for_finish_param, true);
+    ROS_INFO_STREAM("moving arm to standby_pose " << reason << " using "
+                                                  << config_.execution.prepare_move_service_name);
+    if (!prepare_move_client_.waitForExistence(ros::Duration(5.0))) {
+      ROS_ERROR_STREAM("standby move service is not available: "
+                       << config_.execution.prepare_move_service_name);
+      return false;
+    }
+    if (!prepare_move_client_.call(service)) {
+      ROS_ERROR_STREAM("failed to call standby move service: "
+                       << config_.execution.prepare_move_service_name);
+      return false;
+    }
+    if (service.response.ret != 0) {
+      ROS_ERROR_STREAM("standby move returned ret=" << service.response.ret
+                                                    << " message=" << service.response.message);
+      return false;
+    }
+    return true;
+  }
+
+  bool CallGoHome(const std::string& reason) {
+    xarm_msgs::Move service;
+    service.request.mvvelo = static_cast<float>(config_.move_service.go_home_mvvelo);
+    service.request.mvacc = static_cast<float>(config_.move_service.go_home_mvacc);
+    service.request.mvtime = static_cast<float>(config_.move_service.go_home_mvtime);
+    nh_.setParam(config_.move_service.wait_for_finish_param, true);
+    ROS_INFO_STREAM("calling go_home " << reason << ": "
+                                       << config_.move_service.go_home_service);
+    if (!go_home_client_.waitForExistence(ros::Duration(5.0))) {
+      ROS_ERROR_STREAM("go_home service is not available: "
+                       << config_.move_service.go_home_service);
+      return false;
+    }
+    if (!go_home_client_.call(service)) {
+      ROS_ERROR_STREAM("failed to call go_home service: "
+                       << config_.move_service.go_home_service);
+      return false;
+    }
+    if (service.response.ret != 0) {
+      ROS_ERROR_STREAM("go_home returned ret=" << service.response.ret
+                                               << " message=" << service.response.message);
+      return false;
+    }
+    return true;
+  }
+
+  bool PrepareXArmForMotion(const std::string& reason) {
+    if (!config_.execution.prepare_xarm_before_go_home) {
+      return true;
+    }
+    ROS_INFO_STREAM("preparing xArm for motion " << reason
+                                                << ": clear_err -> motion_ctrl -> set_mode 0 -> set_state 0");
+    if (!CallClearErr()) {
+      return false;
+    }
+    if (!CallMotionCtrlEnable()) {
+      return false;
+    }
+    if (!CallSetInt16Service(set_mode_client_, config_.move_service.set_mode_service,
+                             0, "set_mode")) {
+      return false;
+    }
+    if (!CallSetInt16Service(set_state_client_, config_.move_service.set_state_service,
+                             0, "set_state")) {
+      return false;
+    }
+    return true;
+  }
+
+  bool CallClearErr() {
+    xarm_msgs::ClearErr service;
+    if (!clear_err_client_.waitForExistence(ros::Duration(5.0))) {
+      ROS_ERROR_STREAM("clear_err service is not available: "
+                       << config_.move_service.clear_err_service);
+      return false;
+    }
+    if (!clear_err_client_.call(service)) {
+      ROS_ERROR_STREAM("failed to call clear_err service: "
+                       << config_.move_service.clear_err_service);
+      return false;
+    }
+    if (service.response.ret != 0) {
+      ROS_ERROR_STREAM("clear_err returned ret=" << service.response.ret
+                                                 << " message=" << service.response.message);
+      return false;
+    }
+    return true;
+  }
+
+  bool CallMotionCtrlEnable() {
+    xarm_msgs::SetAxis service;
+    service.request.id = 8;
+    service.request.data = 1;
+    if (!motion_ctrl_client_.waitForExistence(ros::Duration(5.0))) {
+      ROS_ERROR_STREAM("motion_ctrl service is not available: "
+                       << config_.move_service.motion_ctrl_service);
+      return false;
+    }
+    if (!motion_ctrl_client_.call(service)) {
+      ROS_ERROR_STREAM("failed to call motion_ctrl service: "
+                       << config_.move_service.motion_ctrl_service);
+      return false;
+    }
+    if (service.response.ret != 0) {
+      ROS_ERROR_STREAM("motion_ctrl returned ret=" << service.response.ret
+                                                   << " message=" << service.response.message);
+      return false;
+    }
+    return true;
+  }
+
+  bool CallSetInt16Service(ros::ServiceClient& client,
+                           const std::string& service_name,
+                           int value,
+                           const std::string& label) {
+    xarm_msgs::SetInt16 service;
+    service.request.data = static_cast<int16_t>(value);
+    if (!client.waitForExistence(ros::Duration(5.0))) {
+      ROS_ERROR_STREAM(label << " service is not available: " << service_name);
+      return false;
+    }
+    if (!client.call(service)) {
+      ROS_ERROR_STREAM("failed to call " << label << " service: " << service_name);
+      return false;
+    }
+    if (service.response.ret != 0) {
+      ROS_ERROR_STREAM(label << " returned ret=" << service.response.ret
+                             << " message=" << service.response.message);
+      return false;
+    }
+    return true;
+  }
+
+  void StartTimingReport(bool advanced_stage, const VisionResult& result) {
+    FinishTimingReport(false, "interrupted_by_new_report");
+    if (!config_.execution.timing_report_enabled) {
+      return;
+    }
+
+    try {
+      const std::string stage = advanced_stage ? "advanced" : "required";
+      const std::string label =
+          SanitizeFileToken(config_.execution.timing_report_label);
+      const std::filesystem::path root(config_.execution.timing_report_output_dir);
+      timing_report_.dir =
+          root / ("path_time_" + stage + "_" + label + "_" + Stamp());
+      std::filesystem::create_directories(timing_report_.dir);
+      timing_report_.step_csv.open(timing_report_.dir / "path_time_steps.csv");
+      if (!timing_report_.step_csv.is_open()) {
+        ROS_WARN_STREAM("failed to open timing csv under "
+                        << timing_report_.dir.string());
+        timing_report_ = TimingReportState{};
+        return;
+      }
+
+      timing_report_.step_csv << std::fixed << std::setprecision(3);
+      timing_report_.step_csv
+          << "step,color,success,move_once_sec,path_translation_mm,"
+             "path_rotation_deg,pick_yaw_deg,place_yaw_deg,pick_x_mm,pick_y_mm,"
+             "place_x_mm,place_y_mm\n";
+
+      timing_report_.active = true;
+      timing_report_.success = true;
+      timing_report_.stage = stage;
+      timing_report_.expected_steps = static_cast<int>(result.commands.size());
+      timing_report_.start = ros::WallTime::now();
+      for (const RobotCommand& command : result.commands) {
+        timing_report_.planned_translation_mm += command.path_translation_mm;
+        timing_report_.planned_rotation_deg += command.path_rotation_rad * kRadToDeg;
+      }
+      ROS_WARN_STREAM("path timing csv enabled: "
+                      << (timing_report_.dir / "path_time_steps.csv").string());
+    } catch (const std::exception& e) {
+      ROS_WARN_STREAM("failed to start timing report: " << e.what());
+      timing_report_ = TimingReportState{};
+    }
+  }
+
+  void WriteTimingReportStep(const RobotCommand& command,
+                             bool success,
+                             double move_once_sec) {
+    if (!timing_report_.active || !timing_report_.step_csv.is_open()) {
+      return;
+    }
+    timing_report_.step_csv
+        << DisplayStepIndex(command.step_index) << ","
+        << PieceColorToString(command.placement.color) << ","
+        << (success ? "true" : "false") << ","
+        << move_once_sec << ","
+        << command.path_translation_mm << ","
+        << command.path_rotation_rad * kRadToDeg << ","
+        << command.pick_yaw_rad * kRadToDeg << ","
+        << command.place_yaw_rad * kRadToDeg << ","
+        << command.pick_mm.x << ","
+        << command.pick_mm.y << ","
+        << command.place_mm.x << ","
+        << command.place_mm.y << "\n";
+    timing_report_.step_csv.flush();
+
+    ++timing_report_.executed_steps;
+    timing_report_.success = timing_report_.success && success;
+    timing_report_.total_move_once_sec += move_once_sec;
+    timing_report_.total_translation_mm += command.path_translation_mm;
+    timing_report_.total_rotation_deg += command.path_rotation_rad * kRadToDeg;
+  }
+
+  void FinishTimingReport(bool success, const std::string& reason) {
+    if (!timing_report_.active) {
+      return;
+    }
+    timing_report_.success = timing_report_.success && success;
+    if (timing_report_.step_csv.is_open()) {
+      timing_report_.step_csv.close();
+    }
+
+    try {
+      std::ofstream summary(timing_report_.dir / "path_time_summary.csv");
+      summary << std::fixed << std::setprecision(3);
+      summary
+          << "label,stage,success,reason,executed_steps,expected_steps,"
+             "total_move_once_sec,avg_step_sec,planned_translation_mm,"
+             "executed_translation_mm,planned_rotation_deg,"
+             "executed_rotation_deg,path_enabled,path_mode,translation_weight,"
+             "rotation_weight,translation_norm_mm,rotation_norm_rad,"
+             "suction_enabled\n";
+      const double avg_step_sec =
+          timing_report_.executed_steps > 0
+              ? timing_report_.total_move_once_sec /
+                    static_cast<double>(timing_report_.executed_steps)
+              : 0.0;
+      summary << SanitizeFileToken(config_.execution.timing_report_label) << ","
+              << timing_report_.stage << ","
+              << (timing_report_.success ? "true" : "false") << ","
+              << reason << ","
+              << timing_report_.executed_steps << ","
+              << timing_report_.expected_steps << ","
+              << timing_report_.total_move_once_sec << ","
+              << avg_step_sec << ","
+              << timing_report_.planned_translation_mm << ","
+              << timing_report_.total_translation_mm << ","
+              << timing_report_.planned_rotation_deg << ","
+              << timing_report_.total_rotation_deg << ","
+              << (config_.path_optimization.enabled ? "true" : "false") << ","
+              << config_.path_optimization.mode << ","
+              << config_.path_optimization.translation_weight << ","
+              << config_.path_optimization.rotation_weight << ","
+              << config_.path_optimization.translation_norm_mm << ","
+              << config_.path_optimization.rotation_norm_rad << ","
+              << (config_.move_service.suction_enabled ? "true" : "false")
+              << "\n";
+      ROS_WARN_STREAM("path timing summary saved: "
+                      << (timing_report_.dir / "path_time_summary.csv").string());
+    } catch (const std::exception& e) {
+      ROS_WARN_STREAM("failed to finish timing report: " << e.what());
+    }
+    timing_report_ = TimingReportState{};
+  }
+
+  bool CallMoveOnce(const RobotCommand& command) {
+    letbe::Move_once service;
+    service.request.x1 = static_cast<float>(command.pick_mm.x);
+    service.request.y1 = static_cast<float>(command.pick_mm.y);
+    service.request.x2 = static_cast<float>(command.place_mm.x);
+    service.request.y2 = static_cast<float>(command.place_mm.y);
+    service.request.angle = static_cast<float>(command.place_yaw_rad);
+    service.request.pick_angle = static_cast<float>(command.pick_yaw_rad);
+
+    ROS_INFO_STREAM("executing step=" << DisplayStepIndex(command.step_index)
+                                 << " color="
+                                 << PieceColorToString(command.placement.color));
+    if (config_.yaw_continuity.log_each_command) {
+      ROS_INFO_STREAM("yaw plan: step=" << DisplayStepIndex(command.step_index)
+                      << ", mode="
+                      << (command.yaw_continuity_selected ? "continuous" : "legacy")
+                      << ", prev=" << command.previous_yaw_rad
+                      << ", raw_place=" << command.raw_place_yaw_rad
+                      << ", pick=" << command.pick_yaw_rad
+                      << ", place=" << command.place_yaw_rad
+                      << ", delta_total=" << command.yaw_delta_total_rad);
+    }
+    const ros::WallTime step_start = ros::WallTime::now();
+    if (!move_once_client_.call(service)) {
+      const double step_sec = SecondsSince(step_start);
+      WriteTimingReportStep(command, false, step_sec);
+      ROS_ERROR_STREAM("failed to call Move_once service: "
+                       << config_.execution.move_service_name
+                       << ", step_time=" << FormatSeconds(step_sec));
+      return false;
+    }
+    if (!service.response.result) {
+      const double step_sec = SecondsSince(step_start);
+      WriteTimingReportStep(command, false, step_sec);
+      ROS_ERROR_STREAM("Move_once returned false at step="
+                                                           << DisplayStepIndex(command.step_index)
+                                                           << ", step_time="
+                                                           << FormatSeconds(step_sec));
+      return false;
+    }
+    const double step_sec = SecondsSince(step_start);
+    WriteTimingReportStep(command, true, step_sec);
+    ROS_INFO_STREAM("step timing: step=" << DisplayStepIndex(command.step_index)
+                    << ", color=" << PieceColorToString(command.placement.color)
+                    << ", move_once=" << FormatSeconds(step_sec));
+    return true;
+  }
+
+  void UpdateVisionConfirmWindow(const VisionResult& result) {
+    if (vision_window_closed_) {
+      vision_window_confirmed_ = result.execution_ready;
+      return;
+    }
+
+    const std::string& window_name = config_.execution.vision_confirm_window_name;
+    if (!vision_window_created_) {
+      cv::namedWindow(window_name, cv::WINDOW_NORMAL);
+      vision_window_created_ = true;
+      ROS_WARN_STREAM("waiting for manual vision confirmation. Close window '"
+                      << window_name << "' after detection is stable; robot will not move before that.");
+    }
+
+    cv::Mat display = result.annotated.clone();
+    if (!display.empty()) {
+      const int expected_total = CurrentExpectedTotal();
+      const std::string count_text =
+          "detected " + std::to_string(result.total_targets) + "/" +
+          std::to_string(expected_total);
+      const std::string action_text =
+          result.execution_ready
+              ? "close this window to start execution"
+              : "execution blocked: " + result.gate.block_reason;
+      const std::string key_text =
+          result.execution_ready
+              ? "or press SPACE / ENTER / q to start"
+              : "VISION BLOCKED - keys ignored until gate ready";
+      cv::putText(display, count_text, cv::Point(20, display.rows - 48),
+                  cv::FONT_HERSHEY_SIMPLEX, 0.75,
+                  result.execution_ready
+                      ? cv::Scalar(0, 255, 0)
+                      : cv::Scalar(0, 0, 255),
+                  2, cv::LINE_AA);
+      cv::putText(display, action_text, cv::Point(20, display.rows - 18),
+                  cv::FONT_HERSHEY_SIMPLEX, 0.65, cv::Scalar(0, 255, 255), 2,
+                  cv::LINE_AA);
+      cv::putText(display, key_text,
+                  cv::Point(20, display.rows - 78), cv::FONT_HERSHEY_SIMPLEX,
+                  0.65, cv::Scalar(0, 255, 255), 2, cv::LINE_AA);
+      cv::imshow(window_name, display);
+    }
+
+    ++vision_confirm_frame_count_;
+    const int key = cv::waitKey(30);
+    if (key == 'q' || key == 'Q' || key == ' ' || key == 10 || key == 13) {
+      if (!result.execution_ready) {
+        ROS_WARN_THROTTLE(1.0, "vision confirmation ignored while execution is blocked");
+        return;
+      }
+      vision_window_closed_ = true;
+      vision_window_confirmed_ = true;
+      SafeDestroyVisionWindow("manual confirmation");
+      ROS_WARN("vision manually confirmed by key; execution may start on the next valid full-detection frame");
+      return;
+    }
+
+    const double visible =
+        cv::getWindowProperty(window_name, cv::WND_PROP_VISIBLE);
+    if (visible >= 1.0) {
+      vision_window_ever_visible_ = true;
+      return;
+    }
+
+    // Some HighGUI backends report WND_PROP_VISIBLE as 0 immediately after
+    // namedWindow(), before the window has actually been exposed. Do not treat
+    // that first false value as a close event, otherwise the robot can start from
+    // the first camera frame. Once the window has really been visible, closing it
+    // is accepted. If the backend never reports visibility, the key path above is
+    // the safe manual confirmation path.
+    if (vision_window_ever_visible_ && visible < 1.0) {
+      if (!result.execution_ready) {
+        vision_window_created_ = false;
+        vision_window_ever_visible_ = false;
+        ROS_WARN_THROTTLE(
+            1.0, "blocked vision confirmation window closed; recreating on next frame");
+        return;
+      }
+      vision_window_closed_ = true;
+      vision_window_confirmed_ = true;
+      ROS_WARN("vision confirmation window closed; execution may start on the next valid full-detection frame");
+      return;
+    }
+
+    if (visible < 0.0 && !vision_window_property_warned_) {
+      vision_window_property_warned_ = true;
+      ROS_WARN("OpenCV window visibility property is unsupported here; press SPACE, ENTER, or q in the confirmation window to start execution");
+    }
+  }
+
+  void SaveDebugImages(const VisionResult& result) const {
+    // Persisting debug artifacts is deliberately cheap compared with the cost of
+    // debugging a bad placement without knowing what the system believed it saw.
+    if (!config_.vision.save_debug_images) {
+      return;
+    }
+    try {
+      std::filesystem::create_directories(config_.vision.debug_output_dir);
+      const std::string stamp = std::to_string(ros::Time::now().toNSec());
+      const std::filesystem::path root(config_.vision.debug_output_dir);
+      const auto write = [&](const std::string& stage, const cv::Mat& image) {
+        if (!image.empty()) {
+          cv::imwrite((root / (stamp + "_" + stage + ".png")).string(), image);
+        }
+      };
+      write("00_raw", result.raw_image);
+      write("01_working", result.working_image);
+      write("02_preprocessed_kmeans", result.preprocessed_image);
+      write("03_gray", result.gray_image);
+      write("04_otsu_binary", result.otsu_mask);
+      write("05_inverted", result.inverted_mask);
+      write("06_final_mask", result.binary_mask);
+      write("07_topface", result.top_face_mask);
+      write("08_annotated", result.annotated);
+    } catch (const std::exception& e) {
+      ROS_WARN_STREAM("failed to save debug images: " << e.what());
+    }
+  }
+
+  struct TimingReportState {
+    bool active = false;
+    bool success = true;
+    int expected_steps = 0;
+    int executed_steps = 0;
+    double total_move_once_sec = 0.0;
+    double total_translation_mm = 0.0;
+    double total_rotation_deg = 0.0;
+    double planned_translation_mm = 0.0;
+    double planned_rotation_deg = 0.0;
+    std::string stage;
+    std::filesystem::path dir;
+    std::ofstream step_csv;
+    ros::WallTime start;
+  };
+
+  ros::NodeHandle nh_;
+  ros::NodeHandle pnh_;
+  image_transport::ImageTransport image_transport_;
+  image_transport::Subscriber image_sub_;
+  image_transport::Publisher annotated_pub_;
+  ros::ServiceClient move_once_client_;
+  ros::ServiceClient prepare_move_client_;
+  ros::ServiceClient go_home_client_;
+  ros::ServiceClient clear_err_client_;
+  ros::ServiceClient motion_ctrl_client_;
+  ros::ServiceClient set_mode_client_;
+  ros::ServiceClient set_state_client_;
+
+  AppConfig config_;
+  std::unique_ptr<VisionPipeline> pipeline_;
+  PlannerStage stage_ = PlannerStage::kRequiredWaitVision;
+  int advanced_expected_total_ = 0;
+  std::vector<PieceColor> advanced_color_order_;
+  bool running_ = false;
+  bool run_completed_ = false;
+  bool vision_window_created_ = false;
+  bool vision_window_closed_ = false;
+  bool vision_window_confirmed_ = false;
+  bool vision_window_ever_visible_ = false;
+  bool vision_window_property_warned_ = false;
+  int vision_confirm_frame_count_ = 0;
+  TimingReportState timing_report_;
+};
+
+}  // namespace letbe
+
+int main(int argc, char** argv) {
+  ros::init(argc, argv, "planner_node");
+  letbe::PlannerNode node;
+  if (!node.Init()) {
+    return 1;
+  }
+  ros::spin();
+  return 0;
+}

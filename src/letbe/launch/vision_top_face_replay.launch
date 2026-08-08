@@ -1,0 +1,13 @@
+<launch>
+  <!-- Pure offline one-shot replay: no camera or robot interfaces are created. -->
+  <arg name="input_root" default="$(find letbe)/vision_report/assets"/>
+  <arg name="output_root" default="/tmp/letbe_top_face_replay"/>
+
+  <node pkg="letbe" type="vision_top_face_replay_node"
+        name="vision_top_face_replay_node" output="screen" required="true">
+    <rosparam command="load" file="$(find letbe)/config/app.yaml"/>
+    <param name="strategy/template_path" value="$(find letbe)/data/t.txt"/>
+    <param name="input_root" value="$(arg input_root)"/>
+    <param name="output_root" value="$(arg output_root)"/>
+  </node>
+</launch>

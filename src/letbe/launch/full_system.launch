@@ -1,0 +1,35 @@
+<launch>
+  <!--
+    这个 launch 会同时启动：
+    1. move_service_node：负责 /letbe/move_once 单步抓放
+    2. planner_node：负责视觉、策略和是否触发执行
+
+    当前正式流程：
+    planner_node 先移动到 execution.standby_pose，再取图显示确认窗口；
+    确认后直接执行抓放，不在分析后或结束后调用 go_home。
+    建议在 vision_only.launch 已经确认稳定后，再切到这里。
+  -->
+  <arg name="image_topic" default="/camera/color/image_rect_color"/>
+  <arg name="app_config_path" default="$(find letbe)/config/app.yaml"/>
+  <arg name="dry_run" default="false"/>
+  <arg name="task_entry_mode" default="required"/>
+  <arg name="advanced_expected_total" default="0"/>
+  <arg name="advanced_color_order" default="[]"/>
+  <arg name="wait_for_vision_window_confirm" default="true"/>
+
+  <node pkg="letbe" type="move_service_node" name="move_service_node" output="screen">
+    <rosparam command="load" file="$(arg app_config_path)"/>
+  </node>
+
+  <node pkg="letbe" type="planner_node" name="planner_node" output="screen">
+    <rosparam command="load" file="$(arg app_config_path)"/>
+    <!-- 同上：允许现场直接通过 launch 改图像 topic。 -->
+    <param name="camera/color_image_topic" value="$(arg image_topic)"/>
+    <param name="strategy/template_path" value="$(find letbe)/data/t.txt"/>
+    <param name="execution/dry_run" value="$(arg dry_run)"/>
+    <param name="execution/task_entry_mode" value="$(arg task_entry_mode)"/>
+    <param name="execution/advanced_expected_total" value="$(arg advanced_expected_total)"/>
+    <rosparam param="execution/advanced_color_order" subst_value="true">$(arg advanced_color_order)</rosparam>
+    <param name="execution/wait_for_vision_window_confirm" value="$(arg wait_for_vision_window_confirm)"/>
+  </node>
+</launch>

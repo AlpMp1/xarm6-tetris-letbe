@@ -1,0 +1,21 @@
+<launch>
+  <!--
+    第一版推荐先跑这个 launch。
+    它只启动 planner_node，并强制 dry_run=true，适合先确认：
+    1. Gemini 335 图像 topic 是否正确
+    2. 35 个块能否稳定识别到
+    3. 策略和坐标变换输出是否符合预期
+  -->
+  <arg name="image_topic" default="/camera/color/image_rect_color"/>
+
+  <node pkg="letbe" type="planner_node" name="planner_node" output="screen">
+    <rosparam command="load" file="$(find letbe)/config/app.yaml"/>
+    <!--
+      launch 参数优先覆盖配置文件里的 topic。
+      这样现场如果只换了相机发布 topic，可以先不改 app.yaml。
+    -->
+    <param name="camera/color_image_topic" value="$(arg image_topic)"/>
+    <param name="strategy/template_path" value="$(find letbe)/data/t.txt"/>
+    <param name="execution/dry_run" value="true"/>
+  </node>
+</launch>

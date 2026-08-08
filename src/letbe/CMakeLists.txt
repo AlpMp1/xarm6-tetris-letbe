@@ -1,0 +1,460 @@
+cmake_minimum_required(VERSION 3.0.2)
+project(letbe)
+
+add_compile_options(-std=c++17 -Wall -Wextra -Wpedantic)
+
+# Core ROS dependencies are intentionally kept small in the first version.
+# The project goal here is a clear visual-planning-execution chain, not a large
+# custom message/service ecosystem.
+find_package(catkin REQUIRED COMPONENTS
+  cv_bridge
+  image_transport
+  message_generation
+  roscpp
+  sensor_msgs
+  std_msgs
+  xarm_msgs
+)
+
+find_package(OpenCV REQUIRED COMPONENTS core imgproc highgui imgcodecs calib3d)
+
+add_service_files(
+  FILES
+  Move_once.srv
+)
+
+generate_messages(
+  DEPENDENCIES
+  std_msgs
+)
+
+catkin_package(
+  INCLUDE_DIRS include
+  LIBRARIES letbe_core letbe_calibration
+  CATKIN_DEPENDS cv_bridge image_transport message_runtime roscpp sensor_msgs std_msgs xarm_msgs
+)
+
+include_directories(
+  include
+  ${catkin_INCLUDE_DIRS}
+  ${OpenCV_INCLUDE_DIRS}
+)
+
+# letbe_core keeps the reusable plain-C++ logic together so both ROS nodes
+# can stay thin and mostly act as glue / orchestration layers.
+add_library(letbe_core
+  src/runtime_config.cpp
+  src/strategy.cpp
+  src/target.cpp
+  src/top_face_refiner.cpp
+  src/tray_grid_mvp.cpp
+  src/vision_pipeline.cpp
+  src/vision_report_io.cpp
+)
+
+add_dependencies(letbe_core
+  ${${PROJECT_NAME}_EXPORTED_TARGETS}
+  ${catkin_EXPORTED_TARGETS}
+)
+
+target_link_libraries(letbe_core
+  ${catkin_LIBRARIES}
+  ${OpenCV_LIBRARIES}
+)
+
+add_library(letbe_calibration
+  src/calibration_fit.cpp
+  src/calibration_session.cpp
+  src/calibration_config_writer.cpp
+  src/runtime_config_writer.cpp
+  src/circle_center_mvp.cpp
+  src/circle_pick_extractor.cpp
+  bd/square_center_extract.cpp
+)
+
+target_include_directories(letbe_calibration PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/bd
+)
+
+target_link_libraries(letbe_calibration
+  letbe_core
+  ${catkin_LIBRARIES}
+  ${OpenCV_LIBRARIES}
+)
+
+target_compile_definitions(letbe_calibration PRIVATE
+  LETBE_PICK_SQUARE_EXTRACTOR_LIBRARY_ONLY
+)
+
+add_executable(planner_node src/planner_node.cpp)
+add_dependencies(planner_node
+  ${${PROJECT_NAME}_EXPORTED_TARGETS}
+  ${catkin_EXPORTED_TARGETS}
+)
+target_link_libraries(planner_node
+  letbe_core
+  ${catkin_LIBRARIES}
+  ${OpenCV_LIBRARIES}
+)
+
+add_executable(move_service_node src/move_service_node.cpp)
+add_dependencies(move_service_node
+  ${${PROJECT_NAME}_EXPORTED_TARGETS}
+  ${catkin_EXPORTED_TARGETS}
+)
+target_link_libraries(move_service_node
+  letbe_core
+  ${catkin_LIBRARIES}
+  ${OpenCV_LIBRARIES}
+)
+
+add_executable(vision_debug_node src/vision_debug_node.cpp)
+add_dependencies(vision_debug_node
+  ${${PROJECT_NAME}_EXPORTED_TARGETS}
+  ${catkin_EXPORTED_TARGETS}
+)
+target_link_libraries(vision_debug_node
+  letbe_core
+  ${catkin_LIBRARIES}
+  ${OpenCV_LIBRARIES}
+)
+
+add_executable(vision_report_capture_node src/vision_report_capture_node.cpp)
+add_dependencies(vision_report_capture_node
+  ${${PROJECT_NAME}_EXPORTED_TARGETS}
+  ${catkin_EXPORTED_TARGETS}
+)
+target_link_libraries(vision_report_capture_node
+  letbe_core
+  ${catkin_LIBRARIES}
+  ${OpenCV_LIBRARIES}
+)
+
+add_executable(vision_top_face_replay_node
+  src/replay_run_guard.cpp
+  src/vision_top_face_replay_node.cpp
+)
+add_dependencies(vision_top_face_replay_node
+  ${${PROJECT_NAME}_EXPORTED_TARGETS}
+  ${catkin_EXPORTED_TARGETS}
+)
+target_link_libraries(vision_top_face_replay_node
+  letbe_core
+  ${catkin_LIBRARIES}
+  ${OpenCV_LIBRARIES}
+)
+
+add_executable(speed_report_compare_node src/speed_report_compare_node.cpp)
+add_dependencies(speed_report_compare_node
+  ${${PROJECT_NAME}_EXPORTED_TARGETS}
+  ${catkin_EXPORTED_TARGETS}
+)
+target_link_libraries(speed_report_compare_node
+  letbe_core
+  ${catkin_LIBRARIES}
+  ${OpenCV_LIBRARIES}
+)
+
+add_executable(capture_frame_node src/capture_frame_node.cpp)
+add_dependencies(capture_frame_node
+  ${${PROJECT_NAME}_EXPORTED_TARGETS}
+  ${catkin_EXPORTED_TARGETS}
+)
+target_link_libraries(capture_frame_node
+  letbe_core
+  ${catkin_LIBRARIES}
+  ${OpenCV_LIBRARIES}
+)
+
+add_executable(circle_center_mvp_node src/circle_center_mvp_node.cpp)
+add_dependencies(circle_center_mvp_node
+  ${${PROJECT_NAME}_EXPORTED_TARGETS}
+  ${catkin_EXPORTED_TARGETS}
+)
+target_link_libraries(circle_center_mvp_node
+  letbe_calibration
+  ${catkin_LIBRARIES}
+  ${OpenCV_LIBRARIES}
+)
+
+add_executable(tray_grid_mvp_node src/tray_grid_mvp_node.cpp)
+add_dependencies(tray_grid_mvp_node
+  ${${PROJECT_NAME}_EXPORTED_TARGETS}
+  ${catkin_EXPORTED_TARGETS}
+)
+target_link_libraries(tray_grid_mvp_node
+  letbe_calibration
+  ${OpenCV_LIBRARIES}
+)
+
+add_executable(camera_to_arm_test_node src/camera_to_arm_test_node.cpp)
+add_dependencies(camera_to_arm_test_node
+  ${${PROJECT_NAME}_EXPORTED_TARGETS}
+  ${catkin_EXPORTED_TARGETS}
+)
+target_link_libraries(camera_to_arm_test_node
+  letbe_core
+  ${catkin_LIBRARIES}
+  ${OpenCV_LIBRARIES}
+)
+
+add_executable(tray_to_arm_test_node src/tray_to_arm_test_node.cpp)
+add_dependencies(tray_to_arm_test_node
+  ${${PROJECT_NAME}_EXPORTED_TARGETS}
+  ${catkin_EXPORTED_TARGETS}
+)
+target_link_libraries(tray_to_arm_test_node
+  letbe_core
+  ${catkin_LIBRARIES}
+  ${OpenCV_LIBRARIES}
+)
+
+add_executable(vision_pick_verify_node src/vision_pick_verify_node.cpp)
+add_dependencies(vision_pick_verify_node
+  ${${PROJECT_NAME}_EXPORTED_TARGETS}
+  ${catkin_EXPORTED_TARGETS}
+)
+target_link_libraries(vision_pick_verify_node
+  letbe_core
+  ${catkin_LIBRARIES}
+  ${OpenCV_LIBRARIES}
+)
+
+add_executable(calibration_ui_node
+  src/calibration_ui_node.cpp
+  src/simple_http_server.cpp
+)
+add_dependencies(calibration_ui_node
+  ${${PROJECT_NAME}_EXPORTED_TARGETS}
+  ${catkin_EXPORTED_TARGETS}
+)
+target_link_libraries(calibration_ui_node
+  letbe_core
+  letbe_calibration
+  ${catkin_LIBRARIES}
+  ${OpenCV_LIBRARIES}
+)
+
+# bd tools are kept as small standalone executables on purpose:
+# they are calibration helpers, not long-running ROS nodes.
+add_executable(bd_csv_inspect bd/csv_inspect.cpp)
+target_include_directories(bd_csv_inspect PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/bd
+)
+
+add_executable(bd_pixel_picker bd/pixel_picker.cpp)
+target_include_directories(bd_pixel_picker PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/bd
+  ${OpenCV_INCLUDE_DIRS}
+)
+target_link_libraries(bd_pixel_picker
+  ${OpenCV_LIBRARIES}
+)
+
+add_executable(bd_square_center_extract bd/square_center_extract.cpp)
+add_dependencies(bd_square_center_extract
+  ${${PROJECT_NAME}_EXPORTED_TARGETS}
+  ${catkin_EXPORTED_TARGETS}
+)
+target_include_directories(bd_square_center_extract PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/bd
+  ${OpenCV_INCLUDE_DIRS}
+)
+target_link_libraries(bd_square_center_extract
+  letbe_core
+  ${catkin_LIBRARIES}
+  ${OpenCV_LIBRARIES}
+)
+
+add_executable(bd_xarm_get_pose_ros bd/xarm_get_pose_ros.cpp)
+add_dependencies(bd_xarm_get_pose_ros
+  ${${PROJECT_NAME}_EXPORTED_TARGETS}
+  ${catkin_EXPORTED_TARGETS}
+)
+target_include_directories(bd_xarm_get_pose_ros PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/bd
+)
+target_link_libraries(bd_xarm_get_pose_ros
+  ${catkin_LIBRARIES}
+)
+
+add_executable(bd_planar_fit bd/planar_fit.cpp)
+target_include_directories(bd_planar_fit PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/bd
+  ${OpenCV_INCLUDE_DIRS}
+)
+target_link_libraries(bd_planar_fit
+  letbe_calibration
+  ${OpenCV_LIBRARIES}
+)
+
+add_executable(bd_height_fit bd/height_fit.cpp)
+target_include_directories(bd_height_fit PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/bd
+  ${OpenCV_INCLUDE_DIRS}
+)
+target_link_libraries(bd_height_fit
+  ${OpenCV_LIBRARIES}
+)
+
+if(CATKIN_ENABLE_TESTING)
+  catkin_add_gtest(test_top_face_detector test/test_top_face_detector.cpp)
+  if(TARGET test_top_face_detector)
+    target_link_libraries(test_top_face_detector
+      letbe_core
+      ${OpenCV_LIBRARIES}
+    )
+  endif()
+
+  catkin_add_gtest(test_top_face_refiner test/test_top_face_refiner.cpp)
+  if(TARGET test_top_face_refiner)
+    target_link_libraries(test_top_face_refiner
+      letbe_core
+      ${OpenCV_LIBRARIES}
+    )
+  endif()
+
+  catkin_add_gtest(test_top_face_config test/test_top_face_config.cpp)
+  if(TARGET test_top_face_config)
+    target_link_libraries(test_top_face_config
+      letbe_core
+      ${OpenCV_LIBRARIES}
+    )
+  endif()
+
+  catkin_add_gtest(test_calibration_fit test/test_calibration_fit.cpp)
+  if(TARGET test_calibration_fit)
+    target_link_libraries(test_calibration_fit
+      letbe_calibration
+      ${OpenCV_LIBRARIES}
+    )
+  endif()
+
+  catkin_add_gtest(test_calibration_session test/test_calibration_session.cpp)
+  if(TARGET test_calibration_session)
+    target_link_libraries(test_calibration_session
+      letbe_calibration
+      ${OpenCV_LIBRARIES}
+    )
+  endif()
+
+  catkin_add_gtest(test_calibration_config_writer test/test_calibration_config_writer.cpp)
+  if(TARGET test_calibration_config_writer)
+    target_link_libraries(test_calibration_config_writer
+      letbe_calibration
+      ${OpenCV_LIBRARIES}
+    )
+  endif()
+
+  catkin_add_gtest(test_runtime_config_writer test/test_runtime_config_writer.cpp)
+  if(TARGET test_runtime_config_writer)
+    target_link_libraries(test_runtime_config_writer
+      letbe_calibration
+      ${OpenCV_LIBRARIES}
+    )
+  endif()
+
+  catkin_add_gtest(test_z_shape_reference_points test/test_z_shape_reference_points.cpp)
+  if(TARGET test_z_shape_reference_points)
+    target_link_libraries(test_z_shape_reference_points
+      letbe_core
+      ${OpenCV_LIBRARIES}
+    )
+  endif()
+
+  catkin_add_gtest(test_required_precomputed_strategy test/test_required_precomputed_strategy.cpp)
+  if(TARGET test_required_precomputed_strategy)
+    target_link_libraries(test_required_precomputed_strategy
+      letbe_core
+      ${OpenCV_LIBRARIES}
+    )
+  endif()
+
+  catkin_add_gtest(test_vision_report_io test/test_vision_report_io.cpp)
+  if(TARGET test_vision_report_io)
+    target_link_libraries(test_vision_report_io
+      letbe_core
+      ${OpenCV_LIBRARIES}
+    )
+  endif()
+
+  catkin_add_gtest(test_vision_execution_gate test/test_vision_execution_gate.cpp)
+  if(TARGET test_vision_execution_gate)
+    target_link_libraries(test_vision_execution_gate
+      letbe_core
+      ${OpenCV_LIBRARIES}
+    )
+  endif()
+
+  catkin_add_gtest(test_visual_tray_placement test/test_visual_tray_placement.cpp)
+  if(TARGET test_visual_tray_placement)
+    target_link_libraries(test_visual_tray_placement
+      letbe_core
+      ${OpenCV_LIBRARIES}
+    )
+  endif()
+
+  catkin_add_gtest(test_replay_run_guard
+    test/test_replay_run_guard.cpp
+    src/replay_run_guard.cpp
+  )
+
+  catkin_add_gtest(test_circle_center_mvp
+    test/test_circle_center_mvp.cpp
+  )
+  if(TARGET test_circle_center_mvp)
+    target_compile_definitions(test_circle_center_mvp PRIVATE
+      LETBE_CIRCLE_MVP_IMAGE="${CMAKE_CURRENT_SOURCE_DIR}/bd/runtime/circle_mvp/20260724/raw_01.png"
+    )
+    target_link_libraries(test_circle_center_mvp
+      letbe_calibration
+      ${OpenCV_LIBRARIES}
+    )
+  endif()
+
+  catkin_add_gtest(test_circle_pick_extractor
+    test/test_circle_pick_extractor.cpp
+  )
+  if(TARGET test_circle_pick_extractor)
+    target_link_libraries(test_circle_pick_extractor
+      letbe_calibration
+      ${OpenCV_LIBRARIES}
+    )
+  endif()
+
+  catkin_add_gtest(test_tray_grid_mvp
+    test/test_tray_grid_mvp.cpp
+  )
+  if(TARGET test_tray_grid_mvp)
+    target_compile_definitions(test_tray_grid_mvp PRIVATE
+      LETBE_TRAY_GRID_MVP_IMAGE="${CMAKE_CURRENT_SOURCE_DIR}/bd/runtime/tray_mvp/20260802/raw_exp25_gain15.png"
+      LETBE_TRAY_GRID_LIVE_FAILURE_IMAGE="${CMAKE_CURRENT_SOURCE_DIR}/bd/runtime/tray_mvp/20260802/live_failure_exp25_gain15.jpg"
+    )
+    target_link_libraries(test_tray_grid_mvp
+      letbe_calibration
+      ${OpenCV_LIBRARIES}
+    )
+  endif()
+
+  catkin_add_gtest(test_xarm_prepared_move
+    test/test_xarm_prepared_move.cpp
+  )
+endif()
+
+install(TARGETS letbe_core letbe_calibration planner_node move_service_node vision_debug_node vision_report_capture_node vision_top_face_replay_node speed_report_compare_node capture_frame_node circle_center_mvp_node tray_grid_mvp_node camera_to_arm_test_node tray_to_arm_test_node vision_pick_verify_node calibration_ui_node bd_csv_inspect bd_pixel_picker bd_square_center_extract bd_xarm_get_pose_ros bd_planar_fit bd_height_fit
+  ARCHIVE DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}
+  LIBRARY DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}
+  RUNTIME DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION}
+)
+
+install(DIRECTORY include/${PROJECT_NAME}/
+  DESTINATION ${CATKIN_PACKAGE_INCLUDE_DESTINATION}
+)
+
+install(DIRECTORY launch config data bd vision_report speed_report web
+  DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION}
+)
+
+install(FILES srv/Move_once.srv
+  DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION}/srv
+)

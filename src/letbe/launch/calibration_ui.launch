@@ -1,0 +1,16 @@
+<launch>
+  <arg name="http_port" default="8088"/>
+  <arg name="workspace_root" default="/home/lhy/xarm_ws"/>
+  <arg name="web_root" default="$(find letbe)/web/calibration_ui"/>
+  <arg name="bd_rect_root" default="$(find letbe)/bd/runtime/bd_rect"/>
+  <arg name="app_config_path" default="$(find letbe)/config/app.yaml"/>
+
+  <node pkg="letbe" type="calibration_ui_node" name="calibration_ui_node" output="screen">
+    <rosparam command="load" file="$(arg app_config_path)"/>
+    <param name="workspace_root" value="$(arg workspace_root)"/>
+    <param name="web_root" value="$(arg web_root)"/>
+    <param name="bd_rect_root" value="$(arg bd_rect_root)"/>
+    <param name="app_config_path" value="$(arg app_config_path)"/>
+    <param name="http_port" value="$(arg http_port)"/>
+  </node>
+</launch>

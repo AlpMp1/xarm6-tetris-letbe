@@ -1,0 +1,40 @@
+<launch>
+  <!--
+    速度报告：真实机械臂路径耗时实验。
+    会真实执行必选任务轨迹，但强制关闭吸盘控制和吸盘等待，用于比较路径优化权重。
+    使用前必须确认工作区安全，方块可以不被吸起。
+  -->
+  <arg name="image_topic" default="/camera/color/image_rect_color"/>
+  <arg name="path_enabled" default="true"/>
+  <arg name="path_mode" default="assignment_only"/>
+  <arg name="translation_weight" default="0.2"/>
+  <arg name="rotation_weight" default="0.8"/>
+  <arg name="translation_norm_mm" default="300.0"/>
+  <arg name="rotation_norm_rad" default="1.5708"/>
+  <arg name="wait_for_vision_window_confirm" default="true"/>
+  <arg name="timing_report_label" default="speed_test"/>
+  <arg name="timing_report_output_dir" default="$(find letbe)/speed_report/assets"/>
+
+  <node pkg="letbe" type="move_service_node" name="move_service_node" output="screen">
+    <rosparam command="load" file="$(find letbe)/config/app.yaml"/>
+    <param name="move_service/suction_enabled" value="false"/>
+  </node>
+
+  <node pkg="letbe" type="planner_node" name="planner_node" output="screen">
+    <rosparam command="load" file="$(find letbe)/config/app.yaml"/>
+    <param name="camera/color_image_topic" value="$(arg image_topic)"/>
+    <param name="strategy/template_path" value="$(find letbe)/data/t.txt"/>
+    <param name="execution/dry_run" value="false"/>
+    <param name="execution/wait_for_vision_window_confirm" value="$(arg wait_for_vision_window_confirm)"/>
+    <param name="execution/timing_report_enabled" value="true"/>
+    <param name="execution/timing_report_label" value="$(arg timing_report_label)"/>
+    <param name="execution/timing_report_output_dir" value="$(arg timing_report_output_dir)"/>
+    <param name="move_service/suction_enabled" value="false"/>
+    <param name="path_optimization/enabled" value="$(arg path_enabled)"/>
+    <param name="path_optimization/mode" value="$(arg path_mode)"/>
+    <param name="path_optimization/translation_weight" value="$(arg translation_weight)"/>
+    <param name="path_optimization/rotation_weight" value="$(arg rotation_weight)"/>
+    <param name="path_optimization/translation_norm_mm" value="$(arg translation_norm_mm)"/>
+    <param name="path_optimization/rotation_norm_rad" value="$(arg rotation_norm_rad)"/>
+  </node>
+</launch>

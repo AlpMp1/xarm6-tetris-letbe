@@ -1,0 +1,640 @@
+# ------------------------------------------------------------------------------
+# letbe 第一版主配置
+# 目标平台：Ubuntu 20.04 + ROS1 Noetic + Gemini 335 + xArm
+#
+# 这份配置尽量写成“看文件就知道工程怎么跑”的样子。
+# 推荐你按下面顺序阅读：
+# 1. 先看 camera / robot，弄清楚这套工程是给哪台相机、哪台机械臂准备的
+# 2. 再看 vision，弄清楚视觉链怎么分割、为什么会漏块
+# 3. 再看 calibration，弄清楚像素坐标和棋盘坐标如何变成机械臂平面坐标
+# 4. 最后看 execution / move_service，弄清楚什么时候真正执行、怎么抓、怎么放
+#
+# 当前工程保留的老语义：
+# - 参与识别的是 35 个块
+# - 策略输出仍然保持旧语义，只拼 34 步
+# - 只有识别到 35 个块时，planner_node 才允许进入策略与执行
+# ------------------------------------------------------------------------------
+
+camera:
+  # 相机型号。
+  # 这里只是给日志和配置自说明使用，不直接参与算法。
+  # 当前推荐值：gemini335
+  model: "gemini335"
+
+  # Orbbec ROS1 Wrapper 的命名空间。
+  # 如果你的相机节点不是 /camera，而是 /gemini 或别的名字，这里要一起改。
+  ros_namespace: "/camera"
+
+  # Gemini 335 的序列号。
+  # 只有一台相机时可以留空；如果现场有多台，建议明确写上，避免串机。
+  serial_number: ""
+
+  # planner_node 实际订阅的彩色图像 topic。
+  # 当前标定和运行统一使用 image_proc 输出的 rectified 彩色图。
+  # 启动相机后必须另外启动：
+  #   ROS_NAMESPACE=/camera/color rosrun image_proc image_proc
+  color_image_topic: "/camera/color/image_rect_color"
+
+  # 下面三个参数当前主要承担“记录现场约束”的作用。
+  # 第一版代码不会强制检查分辨率是否完全匹配，但建议和相机驱动启动参数保持一致。
+  color_width: 1280
+  color_height: 720
+  color_fps: 30
+
+  # 彩色曝光/增益是可编辑的推荐基线，并非硬编码的不可变值。
+  # 保存新值后需要重启相机才会生效。
+  color_exposure: 25
+  color_gain: 15
+
+robot:
+  # 机械臂型号，仅用于说明当前工程面向哪类机器人。
+  model: "xarm"
+
+  # 机械臂 IP。
+  # 注意：当前包本体不是直接用 socket 连接 IP，而是通过 ROS 驱动通信。
+  # 这里仍然保留 IP，是为了让配置文件本身就能说明“这套工程部署在哪台机械臂上”。
+  ip_address: ""
+
+  # xArm ROS 驱动命名空间。
+  # 如果你的驱动不是 /xarm，而是 /xarm7 或其他名字，下面 move_service 相关接口也要同步改。
+  ros_namespace: "/xarm"
+
+vision:
+  # 如果 Gemini 335 画面左右颠倒，优先去官方 wrapper 里改 /camera/set_color_mirror。
+  # 这里的软件镜像只是兜底方案，尽量少用，避免“驱动层和业务层都在镜像”。
+  mirror_image: false
+
+  # 是否先做 C++ 版 kmeans 预聚类，再走灰度 + OTSU + 反相 + 腐蚀。
+  # 旧 Or 工程是写盘后再调 python；现在已经改成纯 C++，部署和调试都更稳定。
+  # 如果现场发现 kmeans 反而让边缘更差，可以先关掉做对比。
+  use_kmeans: true
+  kmeans_clusters: 3
+  kmeans_attempts: 3
+
+  # 腐蚀核大小。
+  # 数值越大，二值轮廓会越“瘦”。
+  # 长条和小方块最容易在这里吃亏，所以识别不出 O / I 时，这里是第一批要看的参数。
+  erode_kernel_size: 2
+
+  # 轮廓面积阈值，使用的是 minAreaRect 的面积，不是 contourArea。
+  # 这个细节非常重要：
+  # - O 和 I 的外接矩形面积天然比中间那五类块小
+  # - contour_min_area 设太高时，往往会先把 O / I 过滤掉
+  contour_min_area: 1.5e+03
+  contour_max_area: 2.0e+04
+
+  # 长宽比分类区间。
+  # 第一版沿用老工程语义：
+  # - 接近 1 的判为 ORANGE（正方块）
+  # - 很细长的判为 RED（长条）
+  # - 中间那段判为 coded piece，再通过 2x3 内码识别成 YELLOW / PURPLE / GREEN / BLUE / BROWN
+  square_ratio_min: 0.7
+  square_ratio_max: 1.3
+  coded_ratio_min: 1.2
+  coded_ratio_max: 1.8
+  line_ratio_min: 3.5
+  line_ratio_max: 6
+
+  # 2x3 内码解码鲁棒性。
+  # L 块二值图看着好但靠近别的块时漏识别，常见原因是 codeMat 中某个小格采样错一位。
+  # margin=30 表示每个 100x100 小格只采中心 40x40 区域，比旧的 20x20 更抗轻微框偏。
+  # repair=true 且 max_hamming=1 表示：若采到的 6bit code 和某个合法块码只差 1 位且唯一，
+  # 就自动修正；如果有多个合法码同样近，则仍然丢弃，避免乱认。
+  code_sample_margin_px: 25
+  code_sample_min_on_ratio: 0.78
+  code_decode_repair_enabled: true
+  code_decode_max_hamming_distance: 2
+
+  # 七种受管颜色都执行 HSV 顶面精修；正式粗二值识别与用户的内码设置仍彼此独立。
+  # 下面是保守起始值，需要结合历史回放和新采现场帧继续收紧。
+  # 精修失败会返回结构化失败信息并阻止执行，不会静默回退到粗识别抓取矩形。
+  top_face_refine:
+    enabled: true
+    required: true
+    roi_expand_px: 0
+    highlight_v_max: 230
+    hist_h_bins: 30
+    hist_s_bins: 16
+    default_h_radius: 24
+    default_s_radius: 36
+    v_lower_radius: 16
+    v_upper_radius: 14
+    red_h_radius: 12
+    red_s_radius: 28
+    close_kernel: 5
+    open_kernel: 3
+    min_candidate_pixels: 500
+    min_peak_pixels: 100
+    min_peak_ratio: 0.05
+    min_largest_component_ratio: 0.8
+    max_second_component_ratio: 0.15
+    max_center_shift_short_side_ratio: 0.35
+    square_area_ratio_min: 0.35
+    square_area_ratio_max: 1.05
+    coded_area_ratio_min: 0.35
+    coded_area_ratio_max: 1.05
+    coded_shape_ratio_min: 1.1
+    coded_shape_ratio_max: 1.9
+    line_area_ratio_min: 0.45
+    line_area_ratio_max: 1.05
+
+  # 执行硬门槛：必须识别到 35 个块，才允许继续。
+  expected_total_targets: 35
+
+  # 是否对同色块做稳定排序。
+  # 建议第一版保持 true，目的不是追求“最聪明”，而是先让“同样摆法 -> 同样取料顺序”更可复现。
+  sort_targets_by_position: true
+
+  # 是否保存调试图。
+  # 打开后会把 mask 和 annotated 图保存到 debug_output_dir，现场排查会省很多时间。
+  save_debug_images: false
+  debug_output_dir: "/tmp/letbe_debug"
+
+strategy:
+  # 老策略模板路径。
+  # launch 文件里会自动覆盖成 $(find letbe)/data/t.txt，通常不需要手改。
+  template_path: ""
+
+  # 旧策略语义不改：35 个块参与计数，但只输出 34 步。
+  expected_commands: 34
+
+  # 抓放参考点模式：
+  # - "legacy"：完全沿用旧逻辑，抓某个小格中心，放同一个小格锚点。
+  # - "stable"：只对下面开启的颜色使用更靠近重心/更稳定的参考点。
+  #   ORANGE 正方形：抓整体中心，放 2x2 四格平均中心，放置 yaw 按 90 度等价选最小修正角。
+  #   RED 长条：抓整体中心，放 1x4 四格平均中心，并按 180 度等价压缩 yaw。
+  #   YELLOW/PURPLE L：抓长边中间小格，放长边中间小格。
+  #   GREEN/BLUE Z/S：抓整个 Z/S 外接矩形中心，放最终姿态四格平均中心。
+  #   BROWN T：抓整个 T 型外接矩形中心，放最终姿态四格平均中心。
+  reference_point_mode: "stable"
+  stable_orange_enabled: true
+  stable_red_enabled: true
+  stable_yellow_enabled: true
+  stable_purple_enabled: true
+  stable_green_enabled: true
+  stable_blue_enabled: true
+  stable_brown_enabled: false
+
+  # --------------------------------------------------------------------------
+  # 视觉抓点配置，单位是归一化 code 图像坐标，不是像素原图坐标，也不是机械臂 mm。
+  # --------------------------------------------------------------------------
+  #
+  # legacy_pick_points:
+  #   这些是原来写死在 target.cpp 里的经验抓点。调这里只需要重启 launch，不需要重新编译。
+  #
+  # updown 的含义来自旧视觉编码方向。判断方法：
+  #   vision_debug / 主程序 annotated 图上看同色块抓点是否稳定偏；
+  #   若只某一种姿态偏，就改对应 updown_true 或 updown_false。
+  #
+  # 调参建议：
+  #   每次只改 1-3 个单位，先看 annotated 红点，再用 vision_pick_verify 低速验证。
+  #   这里的 x/y 不是机器人 X/Y；不要按机器人方向直接套，需要看图中红点移动。
+  legacy_pick_points:
+    purple_updown_true: [247.0, 53.0]  #247,53
+    purple_updown_false: [53.0, 147.0] #53,147
+    yellow_updown_true: [52.0, 52.0]   #52,52
+    yellow_updown_false: [249.0, 149.0] #249,149
+    blue: [148.0, 52.0] #148,52
+    green: [150.0, 50.0] #150,50
+    orange: [50.0, 50.0] #50,50
+    brown_updown_true: [150.0, 50.0]  #150,50
+    brown_updown_false: [150.0, 150.0] #150,150
+    red: [150.0, 50.0] #150,50
+
+  # stable_pick_points:
+  #   reference_point_mode: "stable" 时会优先用这里。
+  #   ORANGE / RED 是稳定中心抓点。
+  #   YELLOW / PURPLE 的 stable 抓点是“长边中间格”自动计算，再加下面 offset。
+  #   GREEN / BLUE / BROWN 的 stable 抓点固定为归一化 300x200 外接矩形中心 [150, 100]。
+  #   所以 stable_yellow_enabled / stable_purple_enabled 为 true 时，legacy 里的 L 抓点不会生效。
+  stable_pick_points:
+    orange: [100.0, 100.0] #100,100
+    red: [200.0, 50.0]  #200,50
+    yellow_offset: [0.0, 0.0] #0,0
+    purple_offset: [0.0, 0.0] #0,0
+
+required_strategy:
+  # 必选任务策略。
+  # - "precomputed_color_diversity"：固定 7 色各 5 块时，使用离线生成的颜色多样性最优表。
+  # - "support_first"：旧逻辑，找到第一个支撑合法方案就返回。
+  mode: "precomputed_color_diversity"
+
+  # 预计算表路径。留空时自动使用 strategy/template_path 同目录下的
+  # required_color_diversity_optimal_plan.txt。
+  precomputed_plan_path: ""
+
+  # 评价标准：最终每行不同颜色数 >= 这个值，则该行计入加分行。
+  min_colors_per_row: 4
+
+  # true：执行前验证预计算表的步数、颜色数量、越界、重叠和支撑合法性。
+  verify_precomputed_plan: true
+
+  # true：预计算表不可用或不适配固定 7x5 条件时回退旧 support_first。
+  # false：严格要求预计算表可用，否则必选任务失败。
+  fallback_to_support_first: true
+
+advanced_strategy:
+  # 进阶任务策略。
+  # - "row_fullness"：默认，固定抽签颜色顺序和支撑规则，搜索“满行数最多”的合法方案。
+  # - "support_first"：旧逻辑，找到第一个支撑合法方案就返回，速度快但不追求满行。
+  mode: "row_fullness"
+
+  # row_fullness 使用 beam search：每放一个块，只保留评分最好的 beam_width 个局面。
+  # 越大越接近全局最优，但计算更慢。现场若搜索失败或效果不够好，可以加到 500-1000。
+  beam_width: 500
+
+  # 每个局面最多扩展多少个当前块候选位置/姿态；<=0 表示不裁剪。
+  # 这个值越大越充分，但更慢。想强行追求更优解，可加到 150-300。
+  max_expand_per_state: 80
+
+  # 搜索预算。超过后若还没得到 row_fullness 完整方案，会按 fallback 设置处理。
+  max_search_nodes: 2000000
+  max_search_time_sec: 3
+
+  # true：row_fullness 在预算内没找到完整方案时，回退到旧 support_first，避免现场直接失败。
+  # false：严格要求 row_fullness 找到方案，否则进阶任务失败。
+  fallback_to_support_first: true
+
+yaw_continuity:
+  # 角度连续化。打开后不改抓点/放点/策略顺序：
+  # - 抓取 yaw 尽量沿用上一块放置结束 yaw；
+  # - 放置 yaw 会按“抓取 yaw 的变化量”同步补偿，保持方块最终姿态不变；
+  # - 方块/长条只在自身对称性允许时选择最近等价角。
+  enabled: false
+
+  # "hold_previous"：抓取阶段保持上一步结束 yaw，只在抓到放路上转到放置 yaw。
+  # "distance_interpolate"：不推荐正式使用；抓取前旋转不会帮已经吸住的块旋转，通常只会增加总转角。
+  # "legacy"：即使 enabled=true，抓取阶段仍使用 move_service.pick_yaw_rad。
+  pick_yaw_mode: "hold_previous"
+
+  # 放置角等价选择。正方形 90 度等价，长条 180 度等价。
+  # L / T 类方向敏感，默认不做等价角；Z/S 类通过下面按颜色入口开 180 度等价。
+  place_yaw_equivalence_enabled: true
+  square_equivalence_deg: 90.0
+  line_equivalence_deg: 180.0
+  l_equivalence_deg: 0.0
+
+  # coded_equivalence_deg 是旧的统一入口；现在优先使用下面按颜色的入口。
+  # 若某个颜色设成 -1.0，则会退回使用 coded_equivalence_deg。
+  coded_equivalence_deg: 0.0
+
+  # Z/S 型是 180 度等价；T 型不是 180 度等价。
+  # 当前模板里 BLUE / GREEN 是两个 Z/S 类块，BROWN 是 T 类块。
+  # 注意：Z/S 的放置锚点不在几何中心。程序选择 180 等价角时，会同步把放点
+  # 从原锚点 R 调到 R'=2*C-R，C 为该策略姿态四格几何中心，避免整块偏一格。
+  green_equivalence_deg: 180.0
+  blue_equivalence_deg: 180.0
+  # BROWN/T 即使抓放参考点改到中心，也不能按 180 度等价处理。
+  brown_equivalence_deg: 0.0
+
+  # 距离太短时不插值，避免在很短线段里硬塞姿态变化。
+  interpolation_min_total_distance_mm: 30.0
+
+  # J6 实际关节角保护。xArm6 Joint6 官方工作范围是 ±360deg；
+  # 这里提前在去抓路上把 pick_yaw 强制回中性角，避免等到 C23 再停机。
+  # 这些阈值看的是 /xarm/xarm_states.angle[5]，不是 TCP yaw。
+  j6_guard_enabled: true
+  j6_feedback_required: true
+  j6_feedback_max_age_sec: 1.0
+  j6_reset_threshold_rad: 4.2
+  j6_abort_threshold_rad: 5.8
+  j6_neutral_pick_yaw_rad: 0.0
+  log_each_command: true
+
+path_optimization:
+  # 执行路径优化只改变“先抓哪个、先放哪个”，不改变最终拼图策略、抓点、放点和标定。
+  # 你现在先关 yaw_continuity，所以代价会按：
+  # 上一步放置 yaw -> 本步抓取 yaw，以及本步抓取 yaw -> 本步放置 yaw 计算转角。
+  enabled: true
+
+  # "assignment_only"：比赛可用模式。策略放置顺序不变，只在每一步从同颜色剩余实物块里选代价最低的一个。
+  # "legacy"：完全旧顺序，方便对照。
+  mode: "assignment_only"
+
+  # 总分 = translation_weight * (平移mm / translation_norm_mm)
+  #      + rotation_weight * (转角rad / rotation_norm_rad)
+  # 如果你确认大角度姿态拖慢明显，就提高 rotation_weight。
+  translation_weight: 0.2
+  rotation_weight: 0.8
+  translation_norm_mm: 3.0e+02
+  rotation_norm_rad: 1.5708
+
+  # 旧 beam_search 重排模式已删除：比赛报告只保留不改变策略放置顺序的 assignment_only。
+  # 下面两个参数保留为兼容字段，当前 assignment_only 不使用。
+  beam_width: 30
+  max_expand_per_state: 80
+
+  # log_summary 会打印旧路径和优化路径的估计平移、转角、总分。
+  # log_each_step 会在 34 步命令摘要里额外显示每步路径代价和原策略 step。
+  log_summary: true
+  log_each_step: true
+
+calibration:
+  # --------------------------------------------------------------------------
+  # pick_transform：相机像素坐标 -> 机械臂抓取平面 (x, y)
+  # --------------------------------------------------------------------------
+  #
+  # 推荐写法是：
+  #   type: "affine"      或 "homography"
+  #   coefficients: [...]
+  #
+  # type 可选值：
+  # - affine：仿射变换，6 个系数
+  # - homography：透视 / 单应变换，9 个系数
+  #
+  # 什么时候优先用 affine：
+  # - 相机视角比较正
+  # - 工作平面透视不强
+  # - 你希望先快速得到一个稳的第一版
+  #
+  # 什么时候考虑 homography：
+  # - 相机有明显俯视透视
+  # - 画面边缘和中心的误差差别明显
+  # - affine 在局部能准，但全局总有一片区域拉不齐
+  pick_transform:
+    type: "homography"
+    coefficients:
+      [-0.019614532224512, -0.645577887571745, 654.035016624953755, -0.646634923424314, 0.027450059684525, 424.478274282217967, 0.000020830614764, -0.000006131772170, 1.000000000000000]
+
+
+  # --------------------------------------------------------------------------
+  # place_transform：棋盘局部坐标 -> 机械臂放置平面 (x, y)
+  # --------------------------------------------------------------------------
+  #
+  # 如果你后面发现同一块在棋盘不同区域呈现系统性偏差，
+  # 可以把这里从 affine 切到 homography 做对比。
+  place_transform:
+    type: "affine"
+    coefficients:
+      [20.067155115384608, -0.371115833333334, 252.344841250000002, 0.356707076923080, 20.178188777777780, -97.524395000000027]
+
+execution:
+  # true：每次从当前矫正图识别完整托盘点阵并计算放置 XY；失败时禁止运行。
+  # false：继续使用 calibration/place_transform 的静态放置标定。
+  use_visual_tray: true
+
+  # true：只打印结果和调试图，不真正调用机械臂
+  # false：真正调用 /letbe/move_once 执行
+  dry_run: true
+
+  # 是否只执行一轮。
+  # 第一版建议默认 true，避免同一帧被重复触发多轮动作。
+  execute_once: true
+
+  # 启动入口：
+  # - "required"：执行必选任务；必选结束后仍会询问是否进入进阶任务。
+  # - "advanced"：跳过必选任务，启动后直接询问进阶任务数量和颜色顺序，然后拍照执行进阶任务。
+  task_entry_mode: "required"
+
+  # 进阶任务非交互入口。
+  # 从运行前端启动进阶时会自动写入这两个值，planner_node 就不再在终端里反复询问。
+  # advanced_expected_total：本轮进阶实际放入相机视野的块数，范围 1..35；0 表示不用非交互进阶入口。
+  # advanced_color_order：按前端点击顺序记录颜色，例如 ["RED", "BLUE"]。
+  advanced_expected_total: 0
+  advanced_color_order: []
+
+  # 单步抓放 service 名称。
+  # planner_node 调这个 service，move_service_node 提供这个 service。
+  move_service_name: "/letbe/move_once"
+
+  # go_home 前自动把 xArm ROS 侧恢复到可运动状态：
+  # clear_err -> motion_ctrl(all enable) -> set_mode 0 -> set_state 0。
+  # 这用于避免 state=4/5 或 ret=9 导致 planner_node 启动即退出。
+  prepare_xarm_before_go_home: true
+
+  # 每次主程序正式取图前，先 /xarm/go_home 解开 J6，再去 standby_pose 拍照。
+  # 这样计时可以从拍照确认后开始算，同时避免上轮 yaw 连续化把 J6 留在极限附近。
+  go_home_before_vision: true
+
+  # 识别到 35 个并生成 34 步计划后是否调用 /xarm/go_home。
+  # 当前正式流程要求：拍照位确认后直接抓取，不回零点。
+  go_home_after_analysis: false
+
+  # 34 步执行完成后是否再回零点。
+  # 当前正式流程要求：结束后停在最后一次放置后的抬起位，不回零点。
+  go_home_after_finish: false
+
+  # 正式执行前是否弹出 annotated 彩色视觉确认窗口。
+  # true 时 planner_node 会持续显示当前识别结果；关闭窗口后才允许进入抓取执行。
+  # 这个窗口不显示二值化图，主要用于避免相机前几帧识别不稳时直接开抓。
+  wait_for_vision_window_confirm: true
+  vision_confirm_window_name: "letbe_execution_confirm"
+
+  # 是否在订阅相机/取图前先运动到拍照初始位姿。
+  # 当前正式流程：先到 standby_pose 拍照，再显示视觉确认窗口，确认后直接抓取。
+  prepare_arm_before_vision: true
+
+  # 是否在视觉分析完成后、正式执行前再次回待机位。
+  # 当前正式流程已经在拍照前到位，这里保持 false，避免确认后多走一段。
+  prepare_arm_before_execute: false
+  prepare_move_service_name: "/xarm/move_line"
+  prepare_mvacc: 1.15e+03
+  prepare_mvvelo: 3.0e+02
+  prepare_mvtime: 0
+  prepare_mvradii: 2.0e+01
+
+  # 待机位姿，单位与 xarm_msgs/Move 保持一致。
+  # 顺序通常是 [x, y, z, roll, pitch, yaw]。
+  standby_pose: [3.3e+02, 0.0, 485.0, 3.14, 0.0, 0.0]
+
+  # 真实路径耗时导出。正式比赛默认关闭；速度报告 launch 会自动打开。
+  # 输出每步一行 path_time_steps.csv 和一行总表 path_time_summary.csv。
+  timing_report_enabled: false
+  timing_report_output_dir: "/home/lhy/xarm_ws/src/letbe/speed_report/assets"
+  timing_report_label: "run"
+
+  # 按“当前内部物理颜色名”的抓取 X 微调，单位 mm，默认全部关闭。
+  # 颜色已经和显示/策略对齐：green 就是现在日志里打印的 GREEN，blue 就是 BLUE。
+  # 这里不是 Re5 那种 34 步逐步补偿；只有现场确认某一类颜色吸点存在稳定系统偏差时才改。
+  pick_x_offset_mm:
+    yellow: 0
+    purple: 0
+    green: 0
+    blue: 0
+    orange: 0
+    brown: 0
+    red: 0
+
+  # 必选任务 34 步逐步放置补偿。
+  # 只作用于 required 必选任务；advanced 进阶任务不会使用这张表。
+  # 补偿发生在视觉、策略、路径优化全部完成之后，发送 /letbe/move_once 之前。
+  #
+  # step：从 1 到 34，对应日志里的执行 step=1 到 step=34。
+  # x_mm / y_mm：直接按机械臂坐标系方向补偿，单位 mm。
+  # yaw_deg：最终放置 yaw 的补偿，单位度；从上往下看，逆时针为正。
+  #
+  # 调试建议：
+  # - 每次只改实际偏的那一步。
+  # - 平移先按 0.5-1.0mm 量级改，角度先按 1-3deg 量级改。
+  # - 如果同一步每轮偏差方向不固定，优先查吸点/碰撞/视觉，而不是继续加经验补偿。
+  required_step_place_compensation:
+    - {step: 1, x_mm: 0.0, y_mm: 0.0, yaw_deg: 0.0}
+    - {step: 2, x_mm: 0.0, y_mm: 0.0, yaw_deg: 0.0}
+    - {step: 3, x_mm: 0.0, y_mm: 0.0, yaw_deg: 0.0}
+    - {step: 4, x_mm: 0.0, y_mm: 0.0, yaw_deg: 0.0}
+    - {step: 5, x_mm: 0.0, y_mm: 0.0, yaw_deg: 0.0}
+    - {step: 6, x_mm: 0.0, y_mm: 0.0, yaw_deg: 0.0}
+    - {step: 7, x_mm: 0.0, y_mm: 0.0, yaw_deg: 0.0}
+    - {step: 8, x_mm: 0.0, y_mm: 0.0, yaw_deg: 0.0}
+    - {step: 9, x_mm: 0.0, y_mm: 0.0, yaw_deg: 0.0}
+    - {step: 10, x_mm: 0.0, y_mm: 0.0, yaw_deg: 0.0}
+    - {step: 11, x_mm: 0.0, y_mm: 0.0, yaw_deg: 0.0}
+    - {step: 12, x_mm: 0.0, y_mm: 0.0, yaw_deg: 0.0}
+    - {step: 13, x_mm: 0.0, y_mm: 0.0, yaw_deg: 0.0}
+    - {step: 14, x_mm: 0.0, y_mm: 0.0, yaw_deg: 0.0}
+    - {step: 15, x_mm: 0.0, y_mm: 0.0, yaw_deg: 0.0}
+    - {step: 16, x_mm: 0.0, y_mm: 0.0, yaw_deg: 0.0}
+    - {step: 17, x_mm: 0.0, y_mm: 0.0, yaw_deg: 0.0}
+    - {step: 18, x_mm: 0.0, y_mm: 0.0, yaw_deg: 0.0}
+    - {step: 19, x_mm: 0.0, y_mm: 0.0, yaw_deg: 0.0}
+    - {step: 20, x_mm: 0.0, y_mm: 0.0, yaw_deg: 0.0}
+    - {step: 21, x_mm: 0.0, y_mm: 0.0, yaw_deg: 0.0}
+    - {step: 22, x_mm: 0.0, y_mm: 0.0, yaw_deg: 0.0}
+    - {step: 23, x_mm: 0.0, y_mm: 0.0, yaw_deg: 0.0}
+    - {step: 24, x_mm: 0.0, y_mm: 0.0, yaw_deg: 0.0}
+    - {step: 25, x_mm: 0.0, y_mm: 0.0, yaw_deg: 0.0}
+    - {step: 26, x_mm: 0.0, y_mm: 0.0, yaw_deg: 0.0}
+    - {step: 27, x_mm: 0.0, y_mm: 0.0, yaw_deg: 0.0}
+    - {step: 28, x_mm: 0.0, y_mm: 0.0, yaw_deg: 0.0}
+    - {step: 29, x_mm: 0.0, y_mm: 0.0, yaw_deg: 0.0}
+    - {step: 30, x_mm: 0.0, y_mm: 0.0, yaw_deg: 0.0}
+    - {step: 31, x_mm: 0.0, y_mm: 0.0, yaw_deg: 0.0}
+    - {step: 32, x_mm: 0.0, y_mm: 0.0, yaw_deg: 0.0}
+    - {step: 33, x_mm: 0.0, y_mm: 0.0, yaw_deg: 0.0}
+    - {step: 34, x_mm: 0.0, y_mm: 0.0, yaw_deg: 0.0}
+
+move_service:
+  # --------------------------------------------------------------------------
+  # 下面这些是 xArm ROS 驱动相关 topic / service 名称
+  # 如果你的驱动命名空间不是 /xarm，需要整体同步修改
+  # --------------------------------------------------------------------------
+  pose_topic: "/xarm/xarm_states"
+  move_line_service: "/xarm/move_line"
+  move_lineb_service: "/xarm/move_lineb"
+  go_home_service: "/xarm/go_home"
+  clear_err_service: "/xarm/clear_err"
+  motion_ctrl_service: "/xarm/motion_ctrl"
+  set_mode_service: "/xarm/set_mode"
+  set_state_service: "/xarm/set_state"
+  move_once_service: "/letbe/move_once"
+  suction_service: "/xarm/set_controller_dout"
+  sleep_topic: "/xarm/sleep_sec"
+  wait_for_finish_param: "/xarm/wait_for_finish"
+
+  # 吸盘 IO 编号。
+  suction_io_num: 2
+
+  # false：实际走完整机械臂轨迹，但不打开/关闭吸盘，也不等待吸盘相关延时。
+  # 速度实验测路径和角度权重时建议用 false，避免 IO/吸附时间污染数据。
+  suction_enabled: true
+
+  # 到位判定阈值。
+  # reference-style 执行器只按 TCP XYZ 的 L1 距离判断真正抓点/放点是否到位。
+  # 原参考工程近似 0.1mm；想更快可逐步放宽到 0.5~1.0。
+  wait_position_tolerance_mm: 0.3
+  wait_timeout_sec: 20.0
+
+  # --------------------------------------------------------------------------
+  # 抓放姿态和路径参数
+  # --------------------------------------------------------------------------
+  up_height_mm: 1.3e+02
+  approach_height_delta_mm: 2.0e+01
+  pick_roll_rad: 3.14
+  pick_pitch_rad: 0.0
+  pick_yaw_rad: 0.0
+  place_roll_rad: 3.14
+  place_pitch_rad: 0.0
+
+  # 当前 move_service_node 已固定为 learning_xarm/reference-style 控制逻辑：
+  # - 连续下发 pick_approach -> pick_pose，只等待真正抓点
+  # - 连续下发 pick_lift -> place_approach -> place_pose，只等待真正放点
+  # - 不把 xArm ret/err/state 检查作为中途失败条件
+  # motion_profile/debug_profile/continuous_profile 仅保留为旧配置兼容，正式执行不再切换。
+  motion_profile: "continuous"
+  motion_queue_sleep_sec: 0.2
+
+  # 方案 A：debug / existing
+  debug_profile:
+    pick_approach_mvradii: 0.0
+    pick_descend_mvradii: 0.0
+    pick_lift_mvradii: 0.0
+    place_approach_mvradii: 0.0
+    place_descend_mvradii: 0.0
+    place_lift_mvradii: 20.0
+    wait_at_pick_approach: true
+    wait_at_pick_lift: true
+    wait_at_place_approach: true
+    wait_at_place_lift: false
+
+  # 方案 B：continuous / learning_xarm reference style
+  continuous_profile:
+    pick_approach_mvradii: 20.0
+    pick_descend_mvradii: 20.0
+    pick_lift_mvradii: 20.0
+    place_approach_mvradii: 20.0
+    place_descend_mvradii: 20.0
+    place_lift_mvradii: 20.0
+    wait_at_pick_approach: false
+    wait_at_pick_lift: false
+    wait_at_place_approach: false
+    wait_at_place_lift: false
+
+  # 旧严格执行器的低 Z 半径保护参数。当前 reference-style 执行器不再使用它们，
+  # 保留只是为了配置兼容和现场排查记录。
+  pick_reach_warn_radius_mm: 560.0
+  pick_reach_hard_limit_radius_mm: 620.0
+
+  # 取放 Z 模型。
+  #
+  # 强烈建议单独标定 Z。很多“XY 看起来准，但吸不到/放不稳”的问题，本质是 Z 没标好。
+  #
+  # type=plane:
+  #   coefficients: [a, b, c]
+  #   z = a*x + b*y + c
+  #
+  # type=quadratic:
+  #   coefficients: [a, b, c, d, e, f]
+  #   z = a*x*x + b*y*y + c*x*y + d*x + e*y + f
+  #
+  # 第一版默认用 plane，现场采样点 >= 9 且平面残差明显时再尝试 quadratic。
+  pick_z_model:
+    type: "quadratic"
+    # Fitted from current bd/runtime/bd_rect/pick_pairs.csv.
+    # Fit residuals: training_rms=0.0449mm, training_max=0.0774mm, LOO_rms=0.1324mm.
+    # Shifted down by 2mm so the suction cup compresses slightly below the measured top face.
+    coefficients: [1.4811891e-05, 1.7363875e-05, 3.25227e-07, -0.005867704879, 0.000992122901, 93.899064]
+  place_z_model:
+    type: "plane"
+    # Fitted from current bd/runtime/bd_rect/place_pairs.csv.
+    # Fit residuals: training_rms=0.2252mm, training_max=0.3250mm, LOO_rms=0.3435mm.
+    # Shifted up by 2mm because the calibration points were recorded as tight contact points.
+    coefficients: [0.005407671635, -0.000410712274, 107.48634]
+
+  # 放置时“悬停释放”：
+  # true 时不下到 place_z 释放，而是运动到 place_z + place_release_above_delta_mm，
+  # 到位后停 place_release_above_dwell_sec 秒，再关闭吸盘，让方块自己掉入托盘。
+  # 这不是轻压，不会继续向下探；如果想恢复旧逻辑，设为 false。
+  place_release_above_enabled: false
+  place_release_above_delta_mm: 5
+  place_release_above_dwell_sec: 0.2
+
+  # 吸附和释放的等待时间。
+  # 如果现场出现“刚吸上就滑”“放下去还没脱离就带着走”，这组参数通常要调。
+  suction_on_delay_sec: 0.2
+  suction_settle_sec: 0.2
+  suction_off_delay_sec: 0.2
+  release_settle_sec: 0.2
+
+  # move_service_node 启动时是否先回 home。
+  # 默认 false，因为当前流程由 planner_node 先移动到 standby_pose，不再走 go_home。
+  go_home_on_start: false
+  go_home_mvvelo: 0.35087719298
+  go_home_mvacc: 1000.0
+  go_home_mvtime: 0.0
+
+  # move_service_node 内部用于普通轨迹调用的速度参数。
+  # 默认回到原参考工程的 200 / 500；确认稳定后再逐步提高。
+  move_mvacc: 1.1e+03
+  move_mvvelo: 3.8e+02
+  move_mvtime: 0
+  move_mvradii: 25

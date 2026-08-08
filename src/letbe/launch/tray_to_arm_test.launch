@@ -1,0 +1,30 @@
+<launch>
+  <!--
+    棋盘/托盘局部坐标 -> 机械臂放置平面验证。
+    默认先移动到 standby_pose，再按 place_transform 和 place_z_model 移动。
+  -->
+  <arg name="board_x" default="0.0"/>
+  <arg name="board_y" default="0.0"/>
+  <arg name="move_enable" default="true"/>
+  <arg name="move_to_standby" default="true"/>
+  <arg name="descend" default="true"/>
+  <arg name="fixed_z_mm" default="-99999.0"/>
+  <arg name="mvvelo" default="200.0"/>
+  <arg name="mvacc" default="500.0"/>
+  <arg name="mvtime" default="0.0"/>
+  <arg name="mvradii" default="0.0"/>
+
+  <node pkg="letbe" type="tray_to_arm_test_node" name="tray_to_arm_test_node" output="screen">
+    <rosparam command="load" file="$(find letbe)/config/app.yaml"/>
+    <param name="board_x" value="$(arg board_x)"/>
+    <param name="board_y" value="$(arg board_y)"/>
+    <param name="move_enable" value="$(arg move_enable)"/>
+    <param name="move_to_standby" value="$(arg move_to_standby)"/>
+    <param name="descend" value="$(arg descend)"/>
+    <param name="fixed_z_mm" value="$(arg fixed_z_mm)"/>
+    <param name="mvvelo" value="$(arg mvvelo)"/>
+    <param name="mvacc" value="$(arg mvacc)"/>
+    <param name="mvtime" value="$(arg mvtime)"/>
+    <param name="mvradii" value="$(arg mvradii)"/>
+  </node>
+</launch>

@@ -1,0 +1,28 @@
+<launch>
+  <!--
+    视觉实验报告素材采集：
+    - 只订阅图像，不控制机械臂；
+    - 复用主程序同一套 VisionPipeline / TargetDetector / app.yaml；
+    - 只弹一个 annotated 预览窗口；
+    - 窗口获得焦点后按 ENTER 保存一整套报告素材，按 q 退出。
+  -->
+  <arg name="image_topic" default="/camera/color/image_rect_color"/>
+  <arg name="output_root" default="$(find letbe)/vision_report/assets"/>
+  <arg name="show_window" default="true"/>
+  <arg name="manual_save_on_enter" default="true"/>
+  <arg name="save_on_first_frame" default="false"/>
+  <arg name="preview_width" default="1280"/>
+  <arg name="preview_height" default="720"/>
+
+  <node pkg="letbe" type="vision_report_capture_node" name="vision_report_capture_node" output="screen">
+    <rosparam command="load" file="$(find letbe)/config/app.yaml"/>
+    <param name="camera/color_image_topic" value="$(arg image_topic)"/>
+    <param name="strategy/template_path" value="$(find letbe)/data/t.txt"/>
+    <param name="output_root" value="$(arg output_root)"/>
+    <param name="show_window" value="$(arg show_window)"/>
+    <param name="manual_save_on_enter" value="$(arg manual_save_on_enter)"/>
+    <param name="save_on_first_frame" value="$(arg save_on_first_frame)"/>
+    <param name="preview_width" value="$(arg preview_width)"/>
+    <param name="preview_height" value="$(arg preview_height)"/>
+  </node>
+</launch>

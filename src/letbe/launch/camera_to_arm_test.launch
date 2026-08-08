@@ -1,0 +1,37 @@
+<launch>
+  <!--
+    相机像素 -> 机械臂抓取平面验证。
+    默认先移动到 standby_pose，冻结一帧图像；点击像素后按 pick_transform
+    和 pick_z_model 移动到对应机器人点。
+  -->
+  <arg name="image_topic" default="/camera/color/image_rect_color"/>
+  <arg name="move_enable" default="true"/>
+  <arg name="move_to_standby" default="true"/>
+  <arg name="descend" default="true"/>
+  <arg name="fixed_z_mm" default="-99999.0"/>
+  <arg name="freeze_first_frame" default="true"/>
+  <arg name="mvvelo" default="200.0"/>
+  <arg name="mvacc" default="500.0"/>
+  <arg name="mvtime" default="0.0"/>
+  <arg name="mvradii" default="0.0"/>
+  <arg name="pixel_u" default="-1"/>
+  <arg name="pixel_v" default="-1"/>
+  <arg name="output" default="/tmp/letbe_debug/camera_to_arm_click.png"/>
+
+  <node pkg="letbe" type="camera_to_arm_test_node" name="camera_to_arm_test_node" output="screen">
+    <rosparam command="load" file="$(find letbe)/config/app.yaml"/>
+    <param name="camera/color_image_topic" value="$(arg image_topic)"/>
+    <param name="move_enable" value="$(arg move_enable)"/>
+    <param name="move_to_standby" value="$(arg move_to_standby)"/>
+    <param name="descend" value="$(arg descend)"/>
+    <param name="fixed_z_mm" value="$(arg fixed_z_mm)"/>
+    <param name="freeze_first_frame" value="$(arg freeze_first_frame)"/>
+    <param name="mvvelo" value="$(arg mvvelo)"/>
+    <param name="mvacc" value="$(arg mvacc)"/>
+    <param name="mvtime" value="$(arg mvtime)"/>
+    <param name="mvradii" value="$(arg mvradii)"/>
+    <param name="pixel_u" value="$(arg pixel_u)"/>
+    <param name="pixel_v" value="$(arg pixel_v)"/>
+    <param name="output" value="$(arg output)"/>
+  </node>
+</launch>

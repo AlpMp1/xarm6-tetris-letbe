@@ -1,0 +1,6 @@
+[submodule "src/xarm_ros"]
+	path = src/xarm_ros
+	url = https://github.com/xArm-Developer/xarm_ros.git
+[submodule "src/OrbbecSDK_ROS1"]
+	path = src/OrbbecSDK_ROS1
+	url = https://github.com/orbbec/OrbbecSDK_ROS1.git
