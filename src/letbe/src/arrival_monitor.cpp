@@ -68,6 +68,8 @@ bool ArrivalMonitor::TargetIsValid() const {
   if (!std::isfinite(limits_.deadline_sec) ||
       !std::isfinite(limits_.feedback_timeout_sec) ||
       !std::isfinite(limits_.hard_j6_limit_rad) ||
+      (limits_.feedback_after_sec.has_value() &&
+       !std::isfinite(*limits_.feedback_after_sec)) ||
       limits_.feedback_timeout_sec <= 0.0 ||
       limits_.hard_j6_limit_rad <= 0.0 || limits_.stable_samples <= 0) {
     return false;
@@ -142,6 +144,19 @@ ArrivalObservation ArrivalMonitor::Observe(const RobotStateSnapshot& state,
     return Fail(MotionErrorCode::kUnsafeState,
                 "robot feedback contains a non-finite value", state);
   }
+  if (limits_.feedback_after_sec.has_value() &&
+      state.received_at_sec <= *limits_.feedback_after_sec) {
+    ArrivalObservation waiting;
+    waiting.result.final_state = state;
+    return waiting;
+  }
+  if (last_feedback_sec_.has_value() &&
+      state.received_at_sec <= *last_feedback_sec_) {
+    ArrivalObservation waiting;
+    waiting.result.final_state = state;
+    return waiting;
+  }
+  last_feedback_sec_ = state.received_at_sec;
   if (!IsWithinTolerance(state)) {
     stable_count_ = 0;
     ArrivalObservation waiting;

@@ -226,8 +226,6 @@ TEST(RuntimeConfigTest, RejectsNonFiniteEditableRuntimeFields) {
       {"path_optimization/rotation_weight", [nan](AppConfig* c) { c->path_optimization.rotation_weight = nan; }},
       {"path_optimization/translation_norm_mm", [nan](AppConfig* c) { c->path_optimization.translation_norm_mm = nan; }},
       {"path_optimization/rotation_norm_rad", [nan](AppConfig* c) { c->path_optimization.rotation_norm_rad = nan; }},
-      {"yaw_continuity/j6_reset_threshold_rad", [nan](AppConfig* c) { c->yaw_continuity.j6_reset_threshold_rad = nan; }},
-      {"yaw_continuity/j6_abort_threshold_rad", [nan](AppConfig* c) { c->yaw_continuity.j6_abort_threshold_rad = nan; }},
       {"advanced_strategy/max_search_time_sec", [nan](AppConfig* c) { c->strategy.advanced_max_search_time_sec = nan; }},
   };
 
@@ -272,8 +270,6 @@ TEST(RuntimeConfigTest, RejectsInvalidEditableNumericDomains) {
       {"path_optimization/rotation_weight", [](AppConfig* c) { c->path_optimization.rotation_weight = -0.1; }},
       {"path_optimization/translation_norm_mm", [](AppConfig* c) { c->path_optimization.translation_norm_mm = 0.0; }},
       {"path_optimization/rotation_norm_rad", [](AppConfig* c) { c->path_optimization.rotation_norm_rad = 0.0; }},
-      {"yaw_continuity/j6_reset_threshold_rad", [](AppConfig* c) { c->yaw_continuity.j6_reset_threshold_rad = -0.1; }},
-      {"yaw_continuity/j6_reset_threshold_rad", [](AppConfig* c) { c->yaw_continuity.j6_reset_threshold_rad = c->yaw_continuity.j6_abort_threshold_rad + 0.1; }},
       {"required_strategy/min_colors_per_row", [](AppConfig* c) { c->strategy.required_min_colors_per_row = 0; }},
       {"advanced_strategy/beam_width", [](AppConfig* c) { c->strategy.advanced_beam_width = 0; }},
   };

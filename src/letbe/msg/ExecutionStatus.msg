@@ -1,0 +1,12 @@
+Header header
+string source
+int32 step_index
+string segment
+bool carrying
+float32 j6_rad
+float32 selected_equivalent_deg
+bool planned_unwind
+string unwind_reason
+string transfer_mode
+string error_code
+string message

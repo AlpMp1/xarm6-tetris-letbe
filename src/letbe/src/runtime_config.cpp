@@ -1022,20 +1022,6 @@ bool ValidateRuntimeConfig(const AppConfig& config, std::string* error) {
     return false;
   }
 
-  const YawContinuityConfig& yaw = config.yaw_continuity;
-  if (!non_negative(yaw.j6_reset_threshold_rad,
-                    "yaw_continuity/j6_reset_threshold_rad") ||
-      !non_negative(yaw.j6_abort_threshold_rad,
-                    "yaw_continuity/j6_abort_threshold_rad")) {
-    return false;
-  }
-  if (yaw.j6_reset_threshold_rad > 0.0 &&
-      yaw.j6_abort_threshold_rad > 0.0 &&
-      yaw.j6_reset_threshold_rad >= yaw.j6_abort_threshold_rad) {
-    return fail("yaw_continuity/j6_reset_threshold_rad",
-                "must be less than yaw_continuity/j6_abort_threshold_rad");
-  }
-
   const J6ControlConfig& j6 = config.j6_control;
   if (!finite(j6.center_deg, "j6_control/center_deg") ||
       !positive(j6.planning_limit_deg,
@@ -1491,24 +1477,6 @@ bool LoadConfig(ros::NodeHandle& private_nh, AppConfig* config, std::string* err
   private_nh.param("yaw_continuity/interpolation_min_total_distance_mm",
                    config->yaw_continuity.interpolation_min_total_distance_mm,
                    config->yaw_continuity.interpolation_min_total_distance_mm);
-  private_nh.param("yaw_continuity/j6_guard_enabled",
-                   config->yaw_continuity.j6_guard_enabled,
-                   config->yaw_continuity.j6_guard_enabled);
-  private_nh.param("yaw_continuity/j6_feedback_required",
-                   config->yaw_continuity.j6_feedback_required,
-                   config->yaw_continuity.j6_feedback_required);
-  private_nh.param("yaw_continuity/j6_feedback_max_age_sec",
-                   config->yaw_continuity.j6_feedback_max_age_sec,
-                   config->yaw_continuity.j6_feedback_max_age_sec);
-  private_nh.param("yaw_continuity/j6_reset_threshold_rad",
-                   config->yaw_continuity.j6_reset_threshold_rad,
-                   config->yaw_continuity.j6_reset_threshold_rad);
-  private_nh.param("yaw_continuity/j6_abort_threshold_rad",
-                   config->yaw_continuity.j6_abort_threshold_rad,
-                   config->yaw_continuity.j6_abort_threshold_rad);
-  private_nh.param("yaw_continuity/j6_neutral_pick_yaw_rad",
-                   config->yaw_continuity.j6_neutral_pick_yaw_rad,
-                   config->yaw_continuity.j6_neutral_pick_yaw_rad);
   private_nh.param("yaw_continuity/log_each_command",
                    config->yaw_continuity.log_each_command,
                    config->yaw_continuity.log_each_command);
@@ -1986,8 +1954,6 @@ std::string DescribeConfig(const AppConfig& config) {
       << ", yaw_continuity="
       << (config.yaw_continuity.enabled ? "true" : "false")
       << ", yaw_pick_mode=" << config.yaw_continuity.pick_yaw_mode
-      << ", j6_guard="
-      << (config.yaw_continuity.j6_guard_enabled ? "true" : "false")
       << ", path_optimization="
       << (config.path_optimization.enabled ? "true" : "false")
       << ", path_mode=" << config.path_optimization.mode

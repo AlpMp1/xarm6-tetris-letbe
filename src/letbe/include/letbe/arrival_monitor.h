@@ -25,6 +25,7 @@ struct ArrivalTarget {
 struct ArrivalLimits {
   double deadline_sec = 0.0;
   double feedback_timeout_sec = 1.0;
+  std::optional<double> feedback_after_sec;
   double hard_j6_limit_rad = 0.0;
   int stable_samples = 3;
 };
@@ -56,6 +57,7 @@ class ArrivalMonitor {
   ArrivalTarget target_;
   ArrivalLimits limits_;
   int stable_count_ = 0;
+  std::optional<double> last_feedback_sec_;
   std::optional<ArrivalObservation> terminal_;
 };
 

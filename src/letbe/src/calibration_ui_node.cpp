@@ -2440,10 +2440,6 @@ class CalibrationUiNode {
     if (path == "path_optimization/translation_norm_mm") return NumJson(p.translation_norm_mm);
     if (path == "path_optimization/rotation_norm_rad") return NumJson(p.rotation_norm_rad);
     if (path == "yaw_continuity/enabled") return BoolJson(y.enabled);
-    if (path == "yaw_continuity/j6_guard_enabled") return BoolJson(y.j6_guard_enabled);
-    if (path == "yaw_continuity/j6_feedback_required") return BoolJson(y.j6_feedback_required);
-    if (path == "yaw_continuity/j6_reset_threshold_rad") return NumJson(y.j6_reset_threshold_rad);
-    if (path == "yaw_continuity/j6_abort_threshold_rad") return NumJson(y.j6_abort_threshold_rad);
     if (path == "required_strategy/mode") return Q(s.required_mode);
     if (path == "required_strategy/precomputed_plan_path") return Q(s.required_precomputed_plan_path);
     if (path == "required_strategy/min_colors_per_row") return std::to_string(s.required_min_colors_per_row);
@@ -2553,10 +2549,6 @@ class CalibrationUiNode {
         {"策略与路径", "path_optimization/translation_norm_mm", "平移归一化", "用于路径代价归一化。", {}},
         {"策略与路径", "path_optimization/rotation_norm_rad", "旋转归一化", "用于路径代价归一化。", {}},
         {"策略与路径", "yaw_continuity/enabled", "yaw 连续化启用", "打开后尽量减少 J6 大角度往返。", {}},
-        {"策略与路径", "yaw_continuity/j6_guard_enabled", "J6 保护启用", "接近 J6 极限时保护。", {}},
-        {"策略与路径", "yaw_continuity/j6_feedback_required", "J6 反馈必须存在", "打开后缺少 J6 反馈会拒绝执行。", {}},
-        {"策略与路径", "yaw_continuity/j6_reset_threshold_rad", "J6 回中阈值", "超过此阈值会尝试回中性抓取 yaw。", {}},
-        {"策略与路径", "yaw_continuity/j6_abort_threshold_rad", "J6 中止阈值", "超过此阈值会中止，避免硬接近极限。", {}},
         {"策略与路径", "execution/pick_x_offset_mm/yellow", "YELLOW 抓取 X 偏移", "该颜色稳定吸点偏差时微调，单位 mm。", {}},
         {"策略与路径", "execution/pick_x_offset_mm/purple", "PURPLE 抓取 X 偏移", "该颜色稳定吸点偏差时微调，单位 mm。", {}},
         {"策略与路径", "execution/pick_x_offset_mm/green", "GREEN 抓取 X 偏移", "该颜色稳定吸点偏差时微调，单位 mm。", {}},

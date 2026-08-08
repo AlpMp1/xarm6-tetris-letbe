@@ -1,0 +1,219 @@
+#include <gtest/gtest.h>
+
+#include <string>
+#include <vector>
+
+#include "letbe/motion_sequence.h"
+
+namespace {
+
+using letbe::Joint6;
+using letbe::MotionCallbacks;
+using letbe::MotionErrorCode;
+using letbe::MotionResult;
+using letbe::Pose6;
+using letbe::PreparedPickPlaceStep;
+using letbe::SegmentPhase;
+
+MotionResult Success() {
+  MotionResult result;
+  result.ok = true;
+  return result;
+}
+
+MotionResult Failure(MotionErrorCode code, int controller_ret = 0) {
+  MotionResult result;
+  result.code = code;
+  result.controller_ret = controller_ret;
+  result.message = "injected failure";
+  return result;
+}
+
+PreparedPickPlaceStep ExampleStep() {
+  PreparedPickPlaceStep step;
+  step.step_index = 7;
+  for (std::size_t i = 0; i < step.poses.size(); ++i) {
+    step.poses[i][0] = static_cast<double>(i);
+  }
+  step.transfer_joints = Joint6{1.0, 2.0, 3.0, 4.0, 5.0, 6.0};
+  return step;
+}
+
+TEST(MotionSequenceTest, TransportFailureStopsBeforeSuction) {
+  int pose_calls = 0;
+  int suction_calls = 0;
+  MotionCallbacks callbacks;
+  callbacks.move_pose = [&](const Pose6&, bool) {
+    ++pose_calls;
+    return Failure(MotionErrorCode::kTransport);
+  };
+  callbacks.move_joint = [](const Joint6&) { return Success(); };
+  callbacks.set_suction = [&](bool) {
+    ++suction_calls;
+    return Success();
+  };
+
+  const MotionResult result =
+      letbe::ExecutePreparedStep(ExampleStep(), callbacks);
+
+  EXPECT_FALSE(result.ok);
+  EXPECT_EQ(result.code, MotionErrorCode::kTransport);
+  EXPECT_EQ(pose_calls, 1);
+  EXPECT_EQ(suction_calls, 0);
+}
+
+TEST(MotionSequenceTest, ControllerRejectionStopsAtFailedSegment) {
+  int pose_calls = 0;
+  int suction_calls = 0;
+  MotionCallbacks callbacks;
+  callbacks.move_pose = [&](const Pose6&, bool) {
+    ++pose_calls;
+    return pose_calls == 2
+               ? Failure(MotionErrorCode::kControllerRejected, 9)
+               : Success();
+  };
+  callbacks.move_joint = [](const Joint6&) { return Success(); };
+  callbacks.set_suction = [&](bool) {
+    ++suction_calls;
+    return Success();
+  };
+
+  const MotionResult result =
+      letbe::ExecutePreparedStep(ExampleStep(), callbacks);
+
+  EXPECT_EQ(result.code, MotionErrorCode::kControllerRejected);
+  EXPECT_EQ(result.controller_ret, 9);
+  EXPECT_EQ(pose_calls, 2);
+  EXPECT_EQ(suction_calls, 0);
+}
+
+TEST(MotionSequenceTest, ArrivalTimeoutStopsBeforeSuction) {
+  int pose_calls = 0;
+  int suction_calls = 0;
+  MotionCallbacks callbacks;
+  callbacks.move_pose = [&](const Pose6&, bool) {
+    ++pose_calls;
+    return pose_calls == 2 ? Failure(MotionErrorCode::kTimeout) : Success();
+  };
+  callbacks.move_joint = [](const Joint6&) { return Success(); };
+  callbacks.set_suction = [&](bool) {
+    ++suction_calls;
+    return Success();
+  };
+
+  const MotionResult result =
+      letbe::ExecutePreparedStep(ExampleStep(), callbacks);
+
+  EXPECT_EQ(result.code, MotionErrorCode::kTimeout);
+  EXPECT_EQ(pose_calls, 2);
+  EXPECT_EQ(suction_calls, 0);
+}
+
+TEST(MotionSequenceTest, FailureWhileCarryingKeepsSuctionOnAndStopsMotion) {
+  int pose_calls = 0;
+  std::vector<bool> suction_values;
+  MotionCallbacks callbacks;
+  callbacks.move_pose = [&](const Pose6&, bool) {
+    ++pose_calls;
+    return pose_calls == 3 ? Failure(MotionErrorCode::kRobotError) : Success();
+  };
+  callbacks.move_joint = [](const Joint6&) { return Success(); };
+  callbacks.set_suction = [&](bool enabled) {
+    suction_values.push_back(enabled);
+    return Success();
+  };
+
+  const MotionResult result =
+      letbe::ExecutePreparedStep(ExampleStep(), callbacks);
+
+  EXPECT_EQ(result.code, MotionErrorCode::kRobotError);
+  EXPECT_EQ(pose_calls, 3);
+  EXPECT_EQ(suction_values, std::vector<bool>({true}));
+  EXPECT_NE(result.message.find("carrying=true"), std::string::npos);
+}
+
+TEST(MotionSequenceTest, UsesOnlyTheFourRequiredCartesianWaitBoundaries) {
+  std::vector<std::string> operations;
+  MotionCallbacks callbacks;
+  callbacks.move_pose = [&](const Pose6& pose, bool wait) {
+    operations.push_back("pose" + std::to_string(static_cast<int>(pose[0])) +
+                         (wait ? ":wait" : ":queue"));
+    return Success();
+  };
+  callbacks.move_joint = [&](const Joint6&) {
+    operations.push_back("joint");
+    return Success();
+  };
+  callbacks.set_suction = [&](bool enabled) {
+    operations.push_back(enabled ? "suction:on" : "suction:off");
+    return Success();
+  };
+
+  const MotionResult result =
+      letbe::ExecutePreparedStep(ExampleStep(), callbacks);
+
+  EXPECT_TRUE(result.ok);
+  EXPECT_EQ(operations,
+            std::vector<std::string>({"pose0:queue", "pose1:wait",
+                                      "suction:on", "pose2:wait",
+                                      "pose3:queue", "pose4:wait",
+                                      "suction:off", "pose5:wait"}));
+}
+
+TEST(MotionSequenceTest, JointTransferReplacesCartesianTransferApproach) {
+  PreparedPickPlaceStep step = ExampleStep();
+  step.use_joint_transfer = true;
+  int pose_calls = 0;
+  int joint_calls = 0;
+  MotionCallbacks callbacks;
+  callbacks.move_pose = [&](const Pose6&, bool) {
+    ++pose_calls;
+    return Success();
+  };
+  callbacks.move_joint = [&](const Joint6& target) {
+    ++joint_calls;
+    EXPECT_EQ(target, step.transfer_joints);
+    return Success();
+  };
+  callbacks.set_suction = [](bool) { return Success(); };
+
+  const MotionResult result = letbe::ExecutePreparedStep(step, callbacks);
+
+  EXPECT_TRUE(result.ok);
+  EXPECT_EQ(joint_calls, 1);
+  EXPECT_EQ(pose_calls, 5);
+}
+
+TEST(MotionSequenceTest, ReportsBothSidesOfEverySuccessfulSegment) {
+  std::vector<std::string> events;
+  MotionCallbacks callbacks;
+  callbacks.move_pose = [](const Pose6&, bool) { return Success(); };
+  callbacks.move_joint = [](const Joint6&) { return Success(); };
+  callbacks.set_suction = [](bool) { return Success(); };
+  callbacks.report_segment = [&](const letbe::MotionSegmentEvent& event) {
+    const char* phase =
+        event.phase == SegmentPhase::kStarted ? "start" : "complete";
+    events.push_back(event.segment + ":" + phase +
+                     (event.carrying ? ":carrying" : ":empty"));
+  };
+
+  ASSERT_TRUE(letbe::ExecutePreparedStep(ExampleStep(), callbacks).ok);
+  EXPECT_EQ(events,
+            std::vector<std::string>({
+                "pick_approach:start:empty", "pick_approach:complete:empty",
+                "pick_contact:start:empty", "pick_contact:complete:empty",
+                "suction_on:start:empty", "suction_on:complete:carrying",
+                "pick_lift:start:carrying", "pick_lift:complete:carrying",
+                "transfer:start:carrying", "transfer:complete:carrying",
+                "place_contact:start:carrying",
+                "place_contact:complete:carrying",
+                "suction_off:start:carrying", "suction_off:complete:empty",
+                "place_lift:start:empty", "place_lift:complete:empty"}));
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  testing::InitGoogleTest(&argc, argv);
+  return RUN_ALL_TESTS();
+}

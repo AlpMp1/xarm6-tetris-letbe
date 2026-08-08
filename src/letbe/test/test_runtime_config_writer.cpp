@@ -151,7 +151,6 @@ path_optimization:
 
 yaw_continuity:
   enabled: false
-  j6_guard_enabled: true
 
 j6_control:
   safety_enabled: true
@@ -360,6 +359,29 @@ TEST(RuntimeConfigWriterTest, RejectsUnknownPath) {
       {ConfigPatch{"calibration/pick_transform/coefficients", DoubleValue(1.0)}},
       "unit", &result, &error));
   EXPECT_NE(error.find("unsupported runtime config path"), std::string::npos);
+}
+
+TEST(RuntimeConfigWriterTest, RejectsRemovedLegacyJ6GuardPaths) {
+  const std::vector<std::string> removed_paths = {
+      "yaw_continuity/j6_guard_enabled",
+      "yaw_continuity/j6_feedback_required",
+      "yaw_continuity/j6_feedback_max_age_sec",
+      "yaw_continuity/j6_reset_threshold_rad",
+      "yaw_continuity/j6_abort_threshold_rad",
+      "yaw_continuity/j6_neutral_pick_yaw_rad",
+  };
+  for (const std::string& path : removed_paths) {
+    const fs::path config = TestRoot("removed_j6_guard") / "app.yaml";
+    WriteText(config, kConfigText);
+    ConfigWriteResult result;
+    std::string error;
+    EXPECT_FALSE(WriteRuntimeConfig(
+        config, {ConfigPatch{path, DoubleValue(1.0)}}, "unit", &result,
+        &error))
+        << path;
+    EXPECT_NE(error.find("unsupported runtime config path"), std::string::npos)
+        << path << ": " << error;
+  }
 }
 
 TEST(RuntimeConfigWriterTest, RejectsEveryDeprecatedFlatTopFacePath) {

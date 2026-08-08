@@ -18,6 +18,11 @@ find_package(catkin REQUIRED COMPONENTS
 
 find_package(OpenCV REQUIRED COMPONENTS core imgproc highgui imgcodecs calib3d)
 
+add_message_files(
+  FILES
+  ExecutionStatus.msg
+)
+
 add_service_files(
   FILES
   Move_once.srv
@@ -44,6 +49,7 @@ include_directories(
 # can stay thin and mostly act as glue / orchestration layers.
 add_library(letbe_core
   src/arrival_monitor.cpp
+  src/motion_sequence.cpp
   src/robot_connection.cpp
   src/runtime_config.cpp
   src/strategy.cpp
@@ -380,6 +386,11 @@ if(CATKIN_ENABLE_TESTING)
   catkin_add_gtest(test_arrival_monitor test/test_arrival_monitor.cpp)
   if(TARGET test_arrival_monitor)
     target_link_libraries(test_arrival_monitor letbe_core)
+  endif()
+
+  catkin_add_gtest(test_motion_sequence test/test_motion_sequence.cpp)
+  if(TARGET test_motion_sequence)
+    target_link_libraries(test_motion_sequence letbe_core)
   endif()
 
   catkin_add_gtest(test_z_shape_reference_points test/test_z_shape_reference_points.cpp)

@@ -566,9 +566,8 @@ move_service:
   # 速度实验测路径和角度权重时建议用 false，避免 IO/吸附时间污染数据。
   suction_enabled: true
 
-  # 到位判定阈值。
-  # reference-style 执行器只按 TCP XYZ 的 L1 距离判断真正抓点/放点是否到位。
-  # 原参考工程近似 0.1mm；想更快可逐步放宽到 0.5~1.0。
+  # 到位判定阈值。执行器同时检查 XYZ、姿态、反馈新鲜度、控制器错误和 J6 硬限，
+  # 且必须连续收到 3 帧新的到位反馈。该值是每个 XYZ 轴的最大误差。
   wait_position_tolerance_mm: 0.3
   wait_timeout_sec: 20.0
 
@@ -583,11 +582,11 @@ move_service:
   place_roll_rad: 3.14
   place_pitch_rad: 0.0
 
-  # 当前 move_service_node 已固定为 learning_xarm/reference-style 控制逻辑：
-  # - 连续下发 pick_approach -> pick_pose，只等待真正抓点
-  # - 连续下发 pick_lift -> place_approach -> place_pose，只等待真正放点
-  # - 不把 xArm ret/err/state 检查作为中途失败条件
-  # motion_profile/debug_profile/continuous_profile 仅保留为旧配置兼容，正式执行不再切换。
+  # 当前可靠执行器只在安全的小组内排队，并检查每次服务响应：
+  # - pick_approach 排队，pick_contact 必须到位；
+  # - pick_lift 必须到安全高度，place_approach 排队，place_contact 必须到位；
+  # - place_lift 最后必须到位。任一步失败立即终止，绝不无限等待。
+  # motion_profile/debug_profile/continuous_profile 仅保留为旧配置兼容。
   motion_profile: "continuous"
   motion_queue_sleep_sec: 0.2
 

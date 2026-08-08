@@ -148,6 +148,26 @@ TEST(ArrivalMonitorTest, DoesNotAcceptSingleLuckySample) {
   EXPECT_TRUE(arrived.result.ok);
 }
 
+TEST(ArrivalMonitorTest, DoesNotCountTheSameFeedbackFrameMoreThanOnce) {
+  ArrivalLimits limits = SafeLimits();
+  ArrivalMonitor monitor(ArrivalTarget::Joint(Joint6{}), limits);
+  const RobotStateSnapshot on_target = StateAt(1.0);
+
+  EXPECT_EQ(monitor.Observe(on_target, 1.0).state, WaitState::kWaiting);
+  EXPECT_EQ(monitor.Observe(on_target, 1.1).state, WaitState::kWaiting);
+  EXPECT_EQ(monitor.Observe(on_target, 1.2).state, WaitState::kWaiting);
+}
+
+TEST(ArrivalMonitorTest, DoesNotCountFeedbackCapturedBeforeCommandAcceptance) {
+  ArrivalLimits limits = SafeLimits();
+  limits.stable_samples = 1;
+  limits.feedback_after_sec = 2.0;
+  ArrivalMonitor monitor(ArrivalTarget::Joint(Joint6{}), limits);
+
+  EXPECT_EQ(monitor.Observe(StateAt(2.0), 2.1).state, WaitState::kWaiting);
+  EXPECT_EQ(monitor.Observe(StateAt(2.01), 2.1).state, WaitState::kArrived);
+}
+
 TEST(ArrivalMonitorTest, OutOfToleranceSampleResetsStabilityCount) {
   ArrivalTarget arrival = ArrivalTarget::Joint(Joint6{});
   arrival.joint_tolerance_rad = 0.01;

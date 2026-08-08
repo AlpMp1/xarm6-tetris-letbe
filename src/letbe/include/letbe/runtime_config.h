@@ -242,12 +242,6 @@ struct YawContinuityConfig {
   double blue_equivalence_deg = 180.0;
   double brown_equivalence_deg = 0.0;
   double interpolation_min_total_distance_mm = 30.0;
-  bool j6_guard_enabled = true;
-  bool j6_feedback_required = true;
-  double j6_feedback_max_age_sec = 1.0;
-  double j6_reset_threshold_rad = 4.2;
-  double j6_abort_threshold_rad = 5.8;
-  double j6_neutral_pick_yaw_rad = 0.0;
   bool log_each_command = true;
 };
 

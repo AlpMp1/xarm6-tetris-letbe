@@ -105,7 +105,6 @@ void ConfigureAngleScenario(AppConfig* config,
   config->path_optimization.mode = "legacy";
   config->yaw_continuity.place_yaw_equivalence_enabled = equivalence_enabled;
   config->yaw_continuity.enabled = continuity_enabled;
-  config->yaw_continuity.j6_guard_enabled = false;
 }
 
 bool RunScenario(const cv::Mat& frame, Scenario* scenario) {

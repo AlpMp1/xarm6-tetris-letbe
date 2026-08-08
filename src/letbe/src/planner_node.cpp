@@ -22,6 +22,7 @@
 #include <xarm_msgs/SetAxis.h>
 #include <xarm_msgs/SetInt16.h>
 
+#include "letbe/ExecutionStatus.h"
 #include "letbe/Move_once.h"
 #include "letbe/runtime_config.h"
 #include "letbe/vision_pipeline.h"
@@ -276,6 +277,10 @@ class PlannerNode {
       ROS_ERROR_STREAM("failed to initialize vision pipeline: " << error);
       return false;
     }
+
+    planning_status_pub_ =
+        nh_.advertise<letbe::ExecutionStatus>("/letbe/planning_status", 10,
+                                              true);
 
     if (!config_.execution.dry_run) {
       move_once_client_ = nh_.serviceClient<letbe::Move_once>(
@@ -980,6 +985,25 @@ class PlannerNode {
     service.request.y2 = static_cast<float>(command.place_mm.y);
     service.request.angle = static_cast<float>(command.place_yaw_rad);
     service.request.pick_angle = static_cast<float>(command.pick_yaw_rad);
+    service.request.step_index = command.step_index;
+    service.request.use_joint_transfer = false;
+    service.request.transfer_joints.clear();
+    service.request.selected_equivalent_deg = static_cast<float>(
+        command.place_yaw_equivalence_delta_rad * kRadToDeg);
+    service.request.unwind_performed_before = false;
+
+    letbe::ExecutionStatus planning_status;
+    planning_status.header.stamp = ros::Time::now();
+    planning_status.source = "planner_node";
+    planning_status.step_index = command.step_index;
+    planning_status.segment = "prepared";
+    planning_status.carrying = false;
+    planning_status.selected_equivalent_deg =
+        service.request.selected_equivalent_deg;
+    planning_status.planned_unwind = false;
+    planning_status.transfer_mode = "cartesian";
+    planning_status.message = "step prepared for execution";
+    planning_status_pub_.publish(planning_status);
 
     ROS_INFO_STREAM("executing step=" << DisplayStepIndex(command.step_index)
                                  << " color="
@@ -1006,10 +1030,14 @@ class PlannerNode {
     if (!service.response.result) {
       const double step_sec = SecondsSince(step_start);
       WriteTimingReportStep(command, false, step_sec);
-      ROS_ERROR_STREAM("Move_once returned false at step="
-                                                           << DisplayStepIndex(command.step_index)
-                                                           << ", step_time="
-                                                           << FormatSeconds(step_sec));
+      ROS_ERROR_STREAM("Move_once failed at step="
+                       << DisplayStepIndex(command.step_index)
+                       << ", error_code=" << service.response.error_code
+                       << ", message=" << service.response.message
+                       << ", transfer_mode="
+                       << service.response.transfer_mode
+                       << ", final_j6=" << service.response.final_j6_rad
+                       << ", step_time=" << FormatSeconds(step_sec));
       return false;
     }
     const double step_sec = SecondsSince(step_start);
@@ -1160,6 +1188,7 @@ class PlannerNode {
   image_transport::ImageTransport image_transport_;
   image_transport::Subscriber image_sub_;
   image_transport::Publisher annotated_pub_;
+  ros::Publisher planning_status_pub_;
   ros::ServiceClient move_once_client_;
   ros::ServiceClient prepare_move_client_;
   ros::ServiceClient go_home_client_;
