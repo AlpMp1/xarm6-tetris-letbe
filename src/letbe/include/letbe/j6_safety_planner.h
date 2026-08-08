@@ -49,7 +49,25 @@ struct J6RunPlan {
   std::string reason;
 };
 
+struct JointTransferPlan {
+  bool ok = false;
+  Joint6 lift_joints{};
+  Joint6 transfer_joints{};
+  std::vector<Joint6> check_path;
+  std::string reason;
+};
+
 double UnwrapNear(double reference_rad, double wrapped_rad);
+
+// Validates the direct high-level transfer as a carrying motion. In
+// particular, this function can never request an unwind between pick and
+// place; an unsafe transfer must be rejected or replaced before suction.
+JointTransferPlan PlanJointTransfer(
+    const J6ControlConfig& j6_config,
+    const TransferMotionConfig& transfer_config,
+    const Joint6& current_joints,
+    const Joint6& raw_lift_joints,
+    const Joint6& raw_transfer_joints);
 
 J6StepDecision SelectJ6Step(
     const J6ControlConfig& j6_config,

@@ -163,25 +163,60 @@ TEST(MotionSequenceTest, UsesOnlyTheFourRequiredCartesianWaitBoundaries) {
 TEST(MotionSequenceTest, JointTransferReplacesCartesianTransferApproach) {
   PreparedPickPlaceStep step = ExampleStep();
   step.use_joint_transfer = true;
-  int pose_calls = 0;
-  int joint_calls = 0;
+  std::vector<std::string> operations;
   MotionCallbacks callbacks;
-  callbacks.move_pose = [&](const Pose6&, bool) {
-    ++pose_calls;
+  callbacks.move_pose = [&](const Pose6& pose, bool wait) {
+    operations.push_back("pose" + std::to_string(static_cast<int>(pose[0])) +
+                         (wait ? ":wait" : ":queue"));
     return Success();
   };
   callbacks.move_joint = [&](const Joint6& target) {
-    ++joint_calls;
+    operations.push_back("joint");
     EXPECT_EQ(target, step.transfer_joints);
     return Success();
   };
-  callbacks.set_suction = [](bool) { return Success(); };
+  callbacks.set_suction = [&](bool enabled) {
+    operations.push_back(enabled ? "suction:on" : "suction:off");
+    return Success();
+  };
 
   const MotionResult result = letbe::ExecutePreparedStep(step, callbacks);
 
   EXPECT_TRUE(result.ok);
-  EXPECT_EQ(joint_calls, 1);
-  EXPECT_EQ(pose_calls, 5);
+  EXPECT_EQ(operations,
+            std::vector<std::string>({"pose0:queue", "pose1:wait",
+                                      "suction:on", "pose2:wait", "joint",
+                                      "pose4:wait", "suction:off",
+                                      "pose5:wait"}));
+}
+
+TEST(MotionSequenceTest, JointTransferFailureKeepsSuctionAndNeverDescends) {
+  PreparedPickPlaceStep step = ExampleStep();
+  step.use_joint_transfer = true;
+  std::vector<std::string> operations;
+  MotionCallbacks callbacks;
+  callbacks.move_pose = [&](const Pose6& pose, bool) {
+    operations.push_back("pose" + std::to_string(static_cast<int>(pose[0])));
+    return Success();
+  };
+  callbacks.move_joint = [&](const Joint6&) {
+    operations.push_back("joint:failed");
+    return Failure(MotionErrorCode::kControllerRejected, 17);
+  };
+  callbacks.set_suction = [&](bool enabled) {
+    operations.push_back(enabled ? "suction:on" : "suction:off");
+    return Success();
+  };
+
+  const MotionResult result = letbe::ExecutePreparedStep(step, callbacks);
+
+  EXPECT_FALSE(result.ok);
+  EXPECT_EQ(result.code, MotionErrorCode::kControllerRejected);
+  EXPECT_EQ(result.controller_ret, 17);
+  EXPECT_EQ(operations,
+            std::vector<std::string>({"pose0", "pose1", "suction:on",
+                                      "pose2", "joint:failed"}));
+  EXPECT_NE(result.message.find("carrying=true"), std::string::npos);
 }
 
 TEST(MotionSequenceTest, ReportsBothSidesOfEverySuccessfulSegment) {

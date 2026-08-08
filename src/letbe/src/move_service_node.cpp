@@ -1,6 +1,9 @@
+#include <algorithm>
 #include <array>
+#include <cstdint>
 #include <cmath>
 #include <limits>
+#include <memory>
 #include <mutex>
 #include <sstream>
 #include <string>
@@ -14,9 +17,11 @@
 #include "letbe/ExecutionStatus.h"
 #include "letbe/Move_once.h"
 #include "letbe/arrival_monitor.h"
+#include "letbe/j6_safety_planner.h"
 #include "letbe/motion_sequence.h"
 #include "letbe/pick_place_waypoints.h"
 #include "letbe/runtime_config.h"
+#include "letbe/xarm_planning_client.h"
 
 namespace letbe {
 namespace {
@@ -50,6 +55,18 @@ bool PoseIsFinite(const Pose6& pose) {
   return true;
 }
 
+std::string RobotServiceName(const std::string& robot_namespace,
+                             const std::string& service) {
+  std::string base = robot_namespace.empty() ? "/xarm" : robot_namespace;
+  if (base.front() != '/') {
+    base.insert(base.begin(), '/');
+  }
+  while (base.size() > 1 && base.back() == '/') {
+    base.pop_back();
+  }
+  return base + "/" + service;
+}
+
 }  // namespace
 
 class MoveServiceNode {
@@ -68,6 +85,8 @@ class MoveServiceNode {
     move_lineb_client_ =
         nh_.serviceClient<xarm_msgs::Move>(
             config_.move_service.move_lineb_service);
+    move_joint_client_ = nh_.serviceClient<xarm_msgs::Move>(
+        RobotServiceName(config_.robot.ros_namespace, "move_joint"));
     go_home_client_ = nh_.serviceClient<xarm_msgs::Move>(
         config_.move_service.go_home_service);
     suction_client_ = nh_.serviceClient<xarm_msgs::SetDigitalIO>(
@@ -77,6 +96,28 @@ class MoveServiceNode {
                                               true);
     service_ = nh_.advertiseService(config_.move_service.move_once_service,
                                     &MoveServiceNode::HandleMove, this);
+
+    XarmPlanningCalls planning_calls;
+    planning_calls.move_joint = [this](xarm_msgs::Move* service) {
+      SetDriverWait(false);
+      return service != nullptr && move_joint_client_.call(*service);
+    };
+    planning_calls.read_state = [this] { return ReadState(); };
+    planning_calls.now_sec = [] { return ros::WallTime::now().toSec(); };
+    planning_calls.sleep_sec = [](double seconds) {
+      ros::WallDuration(seconds).sleep();
+    };
+    XarmPlanningOptions planning_options;
+    planning_options.feedback_timeout_sec =
+        config_.j6_control.feedback_timeout_sec;
+    planning_options.j6_center_rad =
+        config_.j6_control.center_deg * kPi / 180.0;
+    planning_options.hard_j6_limit_rad =
+        config_.j6_control.hard_limit_deg * kPi / 180.0;
+    planning_options.joint_tolerance_rad =
+        config_.transfer_motion.joint_tolerance_deg * kPi / 180.0;
+    planning_client_ = std::make_unique<XarmPlanningClient>(
+        std::move(planning_calls), planning_options);
 
     // The xArm driver's own wait can block independently of this node. Every
     // motion is therefore submitted asynchronously and bounded here from live
@@ -150,10 +191,37 @@ class MoveServiceNode {
     MotionCallbacks callbacks;
     callbacks.move_pose =
         [this](const Pose6& pose, bool wait) { return MovePose(pose, wait); };
-    callbacks.move_joint = [this](const Joint6&) {
-      return FailedResult(MotionErrorCode::kInvalidTarget,
-                          "joint transfer is not enabled in this executor yet",
-                          0, ReadState());
+    callbacks.move_joint = [this, &res](const Joint6& target) {
+      const RobotStateSnapshot before = ReadState();
+      const ros::WallTime started = ros::WallTime::now();
+      if (!planning_client_) {
+        return FailedResult(MotionErrorCode::kUnsafeState,
+                            "joint motion adapter is unavailable", 0,
+                            ReadState());
+      }
+      const MotionResult result = planning_client_->MoveJoints(
+          target, config_.transfer_motion.joint_speed_deg_s,
+          config_.transfer_motion.joint_acc_deg_s2,
+          config_.transfer_motion.timeout_sec);
+      const RobotStateSnapshot after = result.final_state.available
+                                           ? result.final_state
+                                           : ReadState();
+      res.transfer_motion_sec = static_cast<float>(
+          (ros::WallTime::now() - started).toSec());
+      res.transfer_controller_ret =
+          static_cast<int16_t>(result.controller_ret);
+      if (before.available) {
+        res.transfer_start_j6_rad = static_cast<float>(before.joints[5]);
+      }
+      if (after.available) {
+        const double end_j6 =
+            UnwrapNear(target[5], after.joints[5]);
+        res.transfer_end_j6_rad = static_cast<float>(end_j6);
+        res.transfer_max_abs_j6_rad = static_cast<float>(std::max(
+            std::abs(static_cast<double>(res.transfer_start_j6_rad)),
+            std::abs(end_j6)));
+      }
+      return result;
     };
     callbacks.set_suction =
         [this](bool enabled) { return SetSuction(enabled); };
@@ -415,6 +483,11 @@ class MoveServiceNode {
     res->transfer_mode =
         req.use_joint_transfer ? "joint_ik" : "cartesian";
     res->final_j6_rad = 0.0F;
+    res->transfer_motion_sec = 0.0F;
+    res->transfer_start_j6_rad = 0.0F;
+    res->transfer_end_j6_rad = 0.0F;
+    res->transfer_max_abs_j6_rad = 0.0F;
+    res->transfer_controller_ret = 0;
   }
 
   void FillResponse(const letbe::Move_once::Request& req,
@@ -447,6 +520,7 @@ class MoveServiceNode {
   ros::Publisher execution_status_pub_;
   ros::ServiceServer service_;
   ros::ServiceClient move_lineb_client_;
+  ros::ServiceClient move_joint_client_;
   ros::ServiceClient go_home_client_;
   ros::ServiceClient suction_client_;
 
@@ -454,6 +528,7 @@ class MoveServiceNode {
   mutable std::mutex state_mutex_;
   RobotStateSnapshot state_;
   std::mutex execution_mutex_;
+  std::unique_ptr<XarmPlanningClient> planning_client_;
 };
 
 }  // namespace letbe

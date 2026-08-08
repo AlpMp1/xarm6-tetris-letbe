@@ -205,6 +205,42 @@ double UnwrapNear(double reference_rad, double wrapped_rad) {
   return reference_rad + delta;
 }
 
+JointTransferPlan PlanJointTransfer(
+    const J6ControlConfig& j6_config,
+    const TransferMotionConfig& transfer_config,
+    const Joint6& current_joints,
+    const Joint6& raw_lift_joints,
+    const Joint6& raw_transfer_joints) {
+  JointTransferPlan plan;
+  if (!AllFinite(current_joints) || !AllFinite(raw_lift_joints) ||
+      !AllFinite(raw_transfer_joints)) {
+    plan.reason = "joint transfer contains non-finite values";
+    return plan;
+  }
+
+  plan.lift_joints = raw_lift_joints;
+  plan.lift_joints[5] =
+      UnwrapNear(current_joints[5], raw_lift_joints[5]);
+  plan.transfer_joints = raw_transfer_joints;
+  plan.transfer_joints[5] =
+      UnwrapNear(plan.lift_joints[5], raw_transfer_joints[5]);
+
+  KinematicYawCandidate candidate;
+  candidate.sampled_joints = {plan.lift_joints, plan.transfer_joints};
+  const J6StepDecision decision = SelectJ6Step(
+      j6_config, transfer_config, current_joints, true, 0.0, true,
+      {candidate});
+  if (decision.code != J6DecisionCode::kUseCandidate) {
+    plan.reason = decision.reason;
+    return plan;
+  }
+
+  plan.check_path = candidate.sampled_joints;
+  plan.ok = true;
+  plan.reason = "safe high-level joint transfer";
+  return plan;
+}
+
 J6StepDecision SelectJ6Step(
     const J6ControlConfig& j6_config,
     const TransferMotionConfig& transfer_config,

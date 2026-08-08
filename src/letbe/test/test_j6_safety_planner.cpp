@@ -198,6 +198,43 @@ TEST(J6SafetyPlannerTest, RejectsLargeJumpInAnotherJoint) {
             J6DecisionCode::kNoSafeCandidate);
 }
 
+TEST(J6SafetyPlannerTest, PlansContinuousJ6ForHighLevelJointTransfer) {
+  Joint6 current{};
+  current[5] = Deg(170.0);
+  Joint6 lift = current;
+  lift[5] = Deg(-179.0);
+  Joint6 place = lift;
+  place[0] = Deg(20.0);
+  place[5] = Deg(-170.0);
+
+  J6ControlConfig config = SafetyConfig();
+  config.planning_limit_deg = 210.0;
+  config.hard_limit_deg = 220.0;
+  config.prediction_margin_deg = 0.0;
+  const letbe::JointTransferPlan plan = letbe::PlanJointTransfer(
+      config, TransferConfig(), current, lift, place);
+
+  ASSERT_TRUE(plan.ok) << plan.reason;
+  ASSERT_EQ(plan.check_path.size(), 2u);
+  EXPECT_NEAR(plan.lift_joints[5], Deg(181.0), 1e-9);
+  EXPECT_NEAR(plan.transfer_joints[5], Deg(190.0), 1e-9);
+}
+
+TEST(J6SafetyPlannerTest, RejectsUnsafeJointTransferWithoutRequestingUnwind) {
+  Joint6 current{};
+  current[5] = Deg(140.0);
+  Joint6 lift = current;
+  Joint6 place = lift;
+  place[5] = Deg(-140.0);
+
+  const letbe::JointTransferPlan plan = letbe::PlanJointTransfer(
+      SafetyConfig(), TransferConfig(), current, lift, place);
+
+  EXPECT_FALSE(plan.ok);
+  EXPECT_TRUE(plan.check_path.empty());
+  EXPECT_FALSE(plan.reason.empty());
+}
+
 TEST(J6SafetyPlannerTest, UsesSemanticIndexAsDeterministicFinalTieBreak) {
   const J6StepDecision decision =
       Select(Joint6{}, {Candidate(9, {20.0}), Candidate(3, {20.0})});

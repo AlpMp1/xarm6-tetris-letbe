@@ -2,6 +2,7 @@
 
 #include <opencv2/core.hpp>
 
+#include <array>
 #include <map>
 #include <string>
 #include <vector>
@@ -242,6 +243,9 @@ struct RobotCommand {
   bool yaw_continuity_selected = false;
   bool place_compensation_applied = false;
   bool unwind_performed_before = false;
+  bool use_joint_transfer = false;
+  std::array<double, 6> transfer_joints{};
+  std::string transfer_mode = "cartesian";
 };
 
 struct PathOptimizationReport {

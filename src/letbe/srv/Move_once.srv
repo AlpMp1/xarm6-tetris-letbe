@@ -15,3 +15,8 @@ string error_code
 string message
 string transfer_mode
 float32 final_j6_rad
+float32 transfer_motion_sec
+float32 transfer_start_j6_rad
+float32 transfer_end_j6_rad
+float32 transfer_max_abs_j6_rad
+int16 transfer_controller_ret

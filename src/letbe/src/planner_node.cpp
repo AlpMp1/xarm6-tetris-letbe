@@ -630,6 +630,68 @@ class PlannerNode {
     return true;
   }
 
+  bool FallBackOrRejectJointTransfer(RobotCommand* command,
+                                     const std::string& reason) const {
+    command->use_joint_transfer = false;
+    if (config_.transfer_motion.fallback_before_pick) {
+      command->transfer_mode = "cartesian_fallback";
+      ROS_WARN_STREAM("step " << DisplayStepIndex(command->step_index)
+                      << " joint transfer unavailable before suction; "
+                         "using checked Cartesian transfer: "
+                      << reason);
+      return true;
+    }
+    command->transfer_mode = "joint_rejected";
+    ROS_ERROR_STREAM("step " << DisplayStepIndex(command->step_index)
+                     << " rejected before suction because joint transfer "
+                        "is required: "
+                     << reason);
+    return false;
+  }
+
+  bool ConfigureJointTransfer(const RobotStateSnapshot& state,
+                              RobotCommand* command) const {
+    command->use_joint_transfer = false;
+    command->transfer_mode = "cartesian";
+    if (!config_.transfer_motion.enabled ||
+        config_.transfer_motion.mode != "joint_ik") {
+      return true;
+    }
+
+    const auto waypoints = BuildPickPlaceWaypoints(
+        config_.move_service, command->pick_mm, command->place_mm,
+        command->pick_yaw_rad, command->place_yaw_rad);
+    const IkResult lift_ik = planning_client_->SolvePose(waypoints[2]);
+    if (!lift_ik.ok) {
+      return FallBackOrRejectJointTransfer(
+          command, "pick-lift IK failed: " + lift_ik.message);
+    }
+    const IkResult transfer_ik = planning_client_->SolvePose(waypoints[3]);
+    if (!transfer_ik.ok) {
+      return FallBackOrRejectJointTransfer(
+          command, "place-approach IK failed: " + transfer_ik.message);
+    }
+
+    const JointTransferPlan transfer = PlanJointTransfer(
+        config_.j6_control, config_.transfer_motion, state.joints,
+        lift_ik.joints, transfer_ik.joints);
+    if (!transfer.ok) {
+      return FallBackOrRejectJointTransfer(command, transfer.reason);
+    }
+    if (!CheckSelectedPath(
+            transfer.check_path,
+            "step " + std::to_string(DisplayStepIndex(command->step_index)) +
+                " high-level joint transfer")) {
+      return FallBackOrRejectJointTransfer(
+          command, "controller rejected the high-level joint path");
+    }
+
+    command->use_joint_transfer = true;
+    command->transfer_joints = transfer.transfer_joints;
+    command->transfer_mode = "joint_ik";
+    return true;
+  }
+
   bool PreflightRun(const std::vector<RobotCommand>& commands) const {
     if (commands.size() !=
         static_cast<std::size_t>(config_.strategy.expected_commands)) {
@@ -857,13 +919,17 @@ class PlannerNode {
     }
     *prepared = ResolveCandidateCommand(source, selected, state.pose,
                                         unwind_performed);
+    if (!ConfigureJointTransfer(state, prepared)) {
+      return false;
+    }
     ROS_INFO_STREAM("live J6 selection: step="
                     << DisplayStepIndex(source.step_index)
                     << ", candidate=" << selected.semantic_index
                     << ", equivalent_deg="
                     << prepared->place_yaw_equivalence_delta_rad * kRadToDeg
                     << ", unwind="
-                    << (unwind_performed ? "true" : "false"));
+                    << (unwind_performed ? "true" : "false")
+                    << ", transfer_mode=" << prepared->transfer_mode);
     return true;
   }
 
@@ -1416,7 +1482,9 @@ class PlannerNode {
       timing_report_.step_csv
           << "step,color,success,move_once_sec,path_translation_mm,"
              "path_rotation_deg,pick_yaw_deg,place_yaw_deg,pick_x_mm,pick_y_mm,"
-             "place_x_mm,place_y_mm\n";
+             "place_x_mm,place_y_mm,transfer_mode,transfer_motion_sec,"
+             "transfer_start_j6_deg,transfer_end_j6_deg,"
+             "transfer_max_abs_j6_deg,transfer_controller_ret\n";
 
       timing_report_.active = true;
       timing_report_.success = true;
@@ -1437,7 +1505,13 @@ class PlannerNode {
 
   void WriteTimingReportStep(const RobotCommand& command,
                              bool success,
-                             double move_once_sec) {
+                             double move_once_sec,
+                             const std::string& transfer_mode,
+                             double transfer_motion_sec,
+                             double transfer_start_j6_rad,
+                             double transfer_end_j6_rad,
+                             double transfer_max_abs_j6_rad,
+                             int transfer_controller_ret) {
     if (!timing_report_.active || !timing_report_.step_csv.is_open()) {
       return;
     }
@@ -1453,7 +1527,13 @@ class PlannerNode {
         << command.pick_mm.x << ","
         << command.pick_mm.y << ","
         << command.place_mm.x << ","
-        << command.place_mm.y << "\n";
+        << command.place_mm.y << ","
+        << transfer_mode << ","
+        << transfer_motion_sec << ","
+        << transfer_start_j6_rad * kRadToDeg << ","
+        << transfer_end_j6_rad * kRadToDeg << ","
+        << transfer_max_abs_j6_rad * kRadToDeg << ","
+        << transfer_controller_ret << "\n";
     timing_report_.step_csv.flush();
 
     ++timing_report_.executed_steps;
@@ -1524,8 +1604,12 @@ class PlannerNode {
     service.request.angle = static_cast<float>(command.place_yaw_rad);
     service.request.pick_angle = static_cast<float>(command.pick_yaw_rad);
     service.request.step_index = command.step_index;
-    service.request.use_joint_transfer = false;
-    service.request.transfer_joints.clear();
+    service.request.use_joint_transfer = command.use_joint_transfer;
+    service.request.transfer_joints.assign(command.transfer_joints.begin(),
+                                           command.transfer_joints.end());
+    if (!command.use_joint_transfer) {
+      service.request.transfer_joints.clear();
+    }
     service.request.selected_equivalent_deg = static_cast<float>(
         command.place_yaw_equivalence_delta_rad * kRadToDeg);
     service.request.unwind_performed_before =
@@ -1540,7 +1624,7 @@ class PlannerNode {
     planning_status.selected_equivalent_deg =
         service.request.selected_equivalent_deg;
     planning_status.planned_unwind = command.unwind_performed_before;
-    planning_status.transfer_mode = "cartesian";
+    planning_status.transfer_mode = command.transfer_mode;
     planning_status.message = command.unwind_performed_before
                                   ? "step replanned after J6 unwind"
                                   : "step prepared from live feedback";
@@ -1562,7 +1646,8 @@ class PlannerNode {
     const ros::WallTime step_start = ros::WallTime::now();
     if (!move_once_client_.call(service)) {
       const double step_sec = SecondsSince(step_start);
-      WriteTimingReportStep(command, false, step_sec);
+      WriteTimingReportStep(command, false, step_sec, command.transfer_mode,
+                            0.0, 0.0, 0.0, 0.0, 0);
       ROS_ERROR_STREAM("failed to call Move_once service: "
                        << config_.execution.move_service_name
                        << ", step_time=" << FormatSeconds(step_sec));
@@ -1570,7 +1655,13 @@ class PlannerNode {
     }
     if (!service.response.result) {
       const double step_sec = SecondsSince(step_start);
-      WriteTimingReportStep(command, false, step_sec);
+      WriteTimingReportStep(
+          command, false, step_sec, command.transfer_mode,
+          service.response.transfer_motion_sec,
+          service.response.transfer_start_j6_rad,
+          service.response.transfer_end_j6_rad,
+          service.response.transfer_max_abs_j6_rad,
+          service.response.transfer_controller_ret);
       ROS_ERROR_STREAM("Move_once failed at step="
                        << DisplayStepIndex(command.step_index)
                        << ", error_code=" << service.response.error_code
@@ -1582,10 +1673,19 @@ class PlannerNode {
       return false;
     }
     const double step_sec = SecondsSince(step_start);
-    WriteTimingReportStep(command, true, step_sec);
+    WriteTimingReportStep(
+        command, true, step_sec, command.transfer_mode,
+        service.response.transfer_motion_sec,
+        service.response.transfer_start_j6_rad,
+        service.response.transfer_end_j6_rad,
+        service.response.transfer_max_abs_j6_rad,
+        service.response.transfer_controller_ret);
     ROS_INFO_STREAM("step timing: step=" << DisplayStepIndex(command.step_index)
                     << ", color=" << PieceColorToString(command.placement.color)
-                    << ", move_once=" << FormatSeconds(step_sec));
+                    << ", move_once=" << FormatSeconds(step_sec)
+                    << ", transfer_mode=" << command.transfer_mode
+                    << ", transfer="
+                    << FormatSeconds(service.response.transfer_motion_sec));
     return true;
   }
 
