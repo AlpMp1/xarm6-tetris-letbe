@@ -1,5 +1,6 @@
 const $ = (id) => document.getElementById(id);
 const maxTopFaceRoiExpandPx = 4096;
+const ROBOT_IP_KEY = "letbe.robot_ip";
 
 const runApp = {
   status: null,
@@ -88,7 +89,9 @@ function renderStatus() {
   const r = runApp.runStatus;
   setPill($("cameraStatus"), "camera", s.processes.camera.running);
   setPill($("rectifiedStatus"), "rectified", s.processes.rectified.running);
-  setPill($("xarmStatus"), "xArm", s.processes.xarm.running);
+  const connectionState = s.robot.connection_state || "stopped";
+  setPill($("xarmStatus"), `xArm ${connectionState}`,
+          connectionState === "ready");
   setPill($("runtimeStatus"), "runtime", r.runtime.running);
 
   const robotIp = $("robotIp");
@@ -472,6 +475,9 @@ function bind() {
   $("robotIp").addEventListener("input", () => {
     $("robotIp").dataset.userEdited = "1";
   });
+  $("robotIp").addEventListener("change", () => {
+    localStorage.setItem(ROBOT_IP_KEY, $("robotIp").value.trim());
+  });
   [$("colorExposure"), $("colorGain")].forEach((input) => {
     input.addEventListener("input", () => {
       input.dataset.userEdited = "1";
@@ -503,11 +509,15 @@ function bind() {
     const data = await post("/api/process/xarm/start", {
       ip: $("robotIp").value.trim(),
     });
-    toast(`xArm 已按 IP ${data.ip} 启动`);
+    toast(`xArm 已连接 IP ${data.ip}`);
   });
   $("stopXarm").onclick = () => safeAction(async () => {
     await post("/api/process/xarm/stop");
     toast("xArm 已停止");
+  });
+  $("confirmCalibration").onclick = () => safeAction(async () => {
+    const data = await post("/api/robot/confirm-calibration");
+    toast(`已确认当前标定适用于 ${data.ip}`);
   });
   $("moveStandby").onclick = () => safeAction(async () => {
     const data = await post("/api/robot/move-standby");
@@ -575,6 +585,7 @@ function bind() {
 }
 
 window.addEventListener("DOMContentLoaded", async () => {
+  $("robotIp").value = localStorage.getItem(ROBOT_IP_KEY) || "";
   bind();
   try {
     await loadRunConfig();

@@ -43,6 +43,7 @@ include_directories(
 # letbe_core keeps the reusable plain-C++ logic together so both ROS nodes
 # can stay thin and mostly act as glue / orchestration layers.
 add_library(letbe_core
+  src/robot_connection.cpp
   src/runtime_config.cpp
   src/strategy.cpp
   src/target.cpp
@@ -357,6 +358,14 @@ if(CATKIN_ENABLE_TESTING)
   catkin_add_gtest(test_j6_runtime_config test/test_j6_runtime_config.cpp)
   if(TARGET test_j6_runtime_config)
     target_link_libraries(test_j6_runtime_config
+      letbe_core
+      ${OpenCV_LIBRARIES}
+    )
+  endif()
+
+  catkin_add_gtest(test_robot_connection test/test_robot_connection.cpp)
+  if(TARGET test_robot_connection)
+    target_link_libraries(test_robot_connection
       letbe_core
       ${OpenCV_LIBRARIES}
     )

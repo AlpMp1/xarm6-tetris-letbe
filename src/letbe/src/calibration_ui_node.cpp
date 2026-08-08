@@ -4,6 +4,7 @@
 #include <unistd.h>
 
 #include <array>
+#include <atomic>
 #include <cctype>
 #include <chrono>
 #include <cmath>
@@ -35,6 +36,7 @@
 #include "letbe/calibration_session.h"
 #include "letbe/circle_pick_extractor.h"
 #include "letbe/pick_square_extractor.h"
+#include "letbe/robot_connection.h"
 #include "letbe/runtime_config.h"
 #include "letbe/runtime_config_writer.h"
 #include "letbe/simple_http_server.h"
@@ -64,7 +66,7 @@ struct LogEntry {
 struct ProcessInfo {
   std::string name;
   std::string command;
-  pid_t pid = -1;
+  std::atomic<pid_t> pid{-1};
   int exit_code = 0;
 };
 
@@ -404,8 +406,8 @@ std::string RowsJson(const std::vector<SessionRow>& rows) {
 }
 
 std::string ProcessJson(const ProcessInfo& process, bool running) {
-  return "{\"pid\":" + std::to_string(process.pid) + ",\"running\":" +
-         BoolJson(running) + ",\"command\":" + Q(process.command) + "}";
+  return "{\"pid\":" + std::to_string(process.pid.load()) + ",\"running\":" +
+         BoolJson(running) + "}";
 }
 
 bool IsRunningPid(pid_t pid) {
@@ -571,8 +573,19 @@ class CalibrationUiNode {
     for (int i = 0; i < 6; ++i) {
       latest_pose_[static_cast<std::size_t>(i)] = msg->pose[static_cast<std::size_t>(i)];
     }
+    if (msg->angle.size() >= 6) {
+      for (int i = 0; i < 6; ++i) {
+        latest_joint_angles_[static_cast<std::size_t>(i)] =
+            msg->angle[static_cast<std::size_t>(i)];
+      }
+      have_joint_angles_ = true;
+    }
     latest_pose_time_ = ros::Time::now();
     have_pose_ = true;
+    ++xarm_feedback_generation_;
+    xarm_connection_.OnFeedback(xarm_feedback_generation_,
+                                ros::WallTime::now().toSec());
+    xarm_feedback_ready_.notify_all();
   }
 
   void AddLog(const std::string& source,
@@ -625,7 +638,11 @@ class CalibrationUiNode {
       return HandleStartXarm(request);
     }
     if (request.method == "POST" && request.path == "/api/process/xarm/stop") {
-      return HandleStopProcess(&xarm_);
+      return HandleStopXarm();
+    }
+    if (request.method == "POST" &&
+        request.path == "/api/robot/confirm-calibration") {
+      return HandleConfirmRobotCalibration();
     }
 
     if (request.method == "POST" && request.path == "/api/session/pick/create") {
@@ -714,13 +731,17 @@ class CalibrationUiNode {
 
   http::HttpResponse HandleStatus() {
     std::lock_guard<std::mutex> lock(mutex_);
+    const bool xarm_running = IsRunningPid(xarm_.pid);
+    const RobotConnectionSnapshot connection = xarm_connection_.Snapshot(
+        ros::WallTime::now().toSec(), xarm_running,
+        config_.robot.connect_timeout_sec, config_.robot.state_freshness_sec);
     const double pose_age =
         have_pose_ ? (ros::Time::now() - latest_pose_time_).toSec() : 999999.0;
     std::ostringstream out;
     out << "{\"processes\":{"
         << "\"camera\":" << ProcessJson(camera_, IsRunningPid(camera_.pid)) << ","
         << "\"rectified\":" << ProcessJson(rectified_, IsRunningPid(rectified_.pid)) << ","
-        << "\"xarm\":" << ProcessJson(xarm_, IsRunningPid(xarm_.pid)) << "},"
+        << "\"xarm\":" << ProcessJson(xarm_, xarm_running) << "},"
         << "\"sessions\":{\"pick\":" << SessionJson(pick_session_)
         << ",\"place\":" << SessionJson(place_session_) << "},"
         << "\"selection\":{\"area\":" << Q(AreaText(selection_.area))
@@ -730,12 +751,24 @@ class CalibrationUiNode {
         << ",\"has_frame\":" << BoolJson(!latest_frame_.empty())
         << ",\"stamp\":" << NumJson(latest_frame_time_.toSec()) << "},"
         << "\"robot\":{\"pose_topic\":" << Q(config_.move_service.pose_topic)
+        << ",\"connection_state\":" << Q(ToCString(connection.phase))
+        << ",\"requested_ip\":" << Q(connection.requested_ip)
+        << ",\"feedback_fresh\":" << BoolJson(connection.feedback_fresh)
+        << ",\"feedback_generation\":" << connection.feedback_generation
+        << ",\"calibration_confirmed\":"
+        << BoolJson(connection.calibration_confirmed)
         << ",\"has_pose\":" << BoolJson(have_pose_)
         << ",\"pose_age_sec\":" << NumJson(pose_age)
         << ",\"pose\":[" << NumJson(latest_pose_[0]) << "," << NumJson(latest_pose_[1])
         << "," << NumJson(latest_pose_[2]) << "," << NumJson(latest_pose_[3])
         << "," << NumJson(latest_pose_[4]) << "," << NumJson(latest_pose_[5])
-        << "]},"
+        << "],\"has_joint_angles\":" << BoolJson(have_joint_angles_)
+        << ",\"joint_angles\":[" << NumJson(latest_joint_angles_[0]) << ","
+        << NumJson(latest_joint_angles_[1]) << ","
+        << NumJson(latest_joint_angles_[2]) << ","
+        << NumJson(latest_joint_angles_[3]) << ","
+        << NumJson(latest_joint_angles_[4]) << ","
+        << NumJson(latest_joint_angles_[5]) << "]},"
         << "\"fit\":{\"pick_stale\":"
         << BoolJson(!pick_fit_.has_value() || pick_fit_->stale)
         << ",\"place_stale\":"
@@ -940,24 +973,129 @@ class CalibrationUiNode {
   }
 
   http::HttpResponse HandleStartXarm(const http::HttpRequest& request) {
-    std::string ip = Param(request, "ip", config_.robot.ip_address);
-    if (ip.empty()) {
-      ip = config_.robot.ip_address;
+    std::lock_guard<std::mutex> lifecycle_lock(xarm_lifecycle_mutex_);
+    const std::string supplied_ip =
+        Param(request, "ip", config_.robot.ip_address);
+    std::string ip;
+    std::string error;
+    if (!ValidateIpv4Literal(supplied_ip, &ip, &error)) {
+      return JsonError(400, error, "invalid_robot_ip");
     }
-    if (ip.empty()) {
-      return JsonError(400, "robot IP is empty", "bad_request");
+
+    const bool already_running = IsRunningPid(xarm_.pid);
+    if (already_running) {
+      RobotConnectionSnapshot current;
+      {
+        std::lock_guard<std::mutex> lock(mutex_);
+        current = xarm_connection_.Snapshot(
+            ros::WallTime::now().toSec(), true,
+            config_.robot.connect_timeout_sec,
+            config_.robot.state_freshness_sec);
+      }
+      if (current.requested_ip != ip) {
+        return JsonError(409,
+                         "xArm driver is already running for another IP",
+                         "robot_ip_conflict");
+      }
+      if (current.phase == RobotConnectionPhase::kReady) {
+        return JsonResponse("{\"ip\":" + Q(ip) +
+                                ",\"connection_state\":\"ready\"}",
+                            "xArm already connected");
+      }
+      return JsonError(409,
+                       "xArm driver is running but live feedback is not ready",
+                       "robot_not_ready");
+    }
+
+    if (xarm_.pid > 0) {
+      std::lock_guard<std::mutex> lock(mutex_);
+      xarm_connection_.Stop();
+    }
+
+    std::uint64_t feedback_before_start = 0;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      feedback_before_start = xarm_feedback_generation_;
+      xarm_connection_.Start(ip, ros::WallTime::now().toSec(),
+                             feedback_before_start);
     }
     const std::string command =
-        "cd " + workspace_root_ +
+        "cd " + ShellQuote(workspace_root_) +
         " && source devel/setup.bash && roslaunch xarm_bringup xarm6_server.launch robot_ip:=" +
         ip + " report_type:=normal";
-    std::string error;
     if (!StartProcess(&xarm_, command, &error)) {
+      std::lock_guard<std::mutex> lock(mutex_);
+      xarm_connection_.Stop();
       return JsonError(400, error, "process_start_failed");
     }
     AddLog("process", "info", "xArm requested ip=" + ip);
-    return JsonResponse("{\"ip\":" + Q(ip) + ",\"command\":" + Q(command) + "}",
-                        "xArm started");
+
+    const auto deadline = std::chrono::steady_clock::now() +
+        std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+            std::chrono::duration<double>(config_.robot.connect_timeout_sec));
+    RobotConnectionSnapshot connection;
+    {
+      std::unique_lock<std::mutex> lock(mutex_);
+      while (true) {
+        connection = xarm_connection_.Snapshot(
+            ros::WallTime::now().toSec(), IsRunningPid(xarm_.pid),
+            config_.robot.connect_timeout_sec,
+            config_.robot.state_freshness_sec);
+        if (connection.phase != RobotConnectionPhase::kStarting) {
+          break;
+        }
+        const auto poll_deadline = std::min(
+            deadline,
+            std::chrono::steady_clock::now() + std::chrono::milliseconds(100));
+        xarm_feedback_ready_.wait_until(lock, poll_deadline);
+        if (std::chrono::steady_clock::now() >= deadline) {
+          connection = xarm_connection_.Snapshot(
+              ros::WallTime::now().toSec(), IsRunningPid(xarm_.pid),
+              config_.robot.connect_timeout_sec,
+              config_.robot.state_freshness_sec);
+          break;
+        }
+      }
+    }
+    if (connection.phase != RobotConnectionPhase::kReady) {
+      const int status = connection.reason.find("timed out") != std::string::npos
+                             ? 504
+                             : 503;
+      return JsonError(status, connection.reason, "robot_connect_failed");
+    }
+    return JsonResponse("{\"ip\":" + Q(ip) +
+                            ",\"connection_state\":\"ready\"}",
+                        "xArm connected");
+  }
+
+  http::HttpResponse HandleStopXarm() {
+    std::lock_guard<std::mutex> lifecycle_lock(xarm_lifecycle_mutex_);
+    if (IsRunningPid(runtime_.pid)) {
+      return JsonError(409,
+                       "cannot stop xArm while the runtime process is active",
+                       "runtime_active");
+    }
+    StopProcess(&xarm_);
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      xarm_connection_.Stop();
+      xarm_feedback_ready_.notify_all();
+    }
+    return JsonResponse("{}", "xArm stopped");
+  }
+
+  http::HttpResponse HandleConfirmRobotCalibration() {
+    std::lock_guard<std::mutex> lifecycle_lock(xarm_lifecycle_mutex_);
+    std::lock_guard<std::mutex> lock(mutex_);
+    const RobotConnectionSnapshot current = xarm_connection_.Snapshot(
+        ros::WallTime::now().toSec(), IsRunningPid(xarm_.pid),
+        config_.robot.connect_timeout_sec, config_.robot.state_freshness_sec);
+    std::string error;
+    if (!xarm_connection_.ConfirmCalibration(current, &error)) {
+      return JsonError(409, error, "robot_not_ready");
+    }
+    return JsonResponse("{\"ip\":" + Q(current.requested_ip) + "}",
+                        "calibration confirmed for connected robot");
   }
 
   std::optional<SessionPaths>* SessionSlot(CalibrationArea area) {
@@ -2852,8 +2990,29 @@ class CalibrationUiNode {
                                     const std::string& mode) {
     std::lock_guard<std::mutex> transaction_lock(
         run_config_transaction_mutex_);
+    std::unique_lock<std::mutex> xarm_lifecycle_lock(
+        xarm_lifecycle_mutex_, std::defer_lock);
     if (IsRunningPid(runtime_.pid)) {
       return JsonError(400, "运行进程已在执行，请先停止运行", "runtime_running");
+    }
+    if (mode != "vision_check") {
+      xarm_lifecycle_lock.lock();
+      RobotConnectionSnapshot connection;
+      {
+        std::lock_guard<std::mutex> lock(mutex_);
+        connection = xarm_connection_.Snapshot(
+            ros::WallTime::now().toSec(), IsRunningPid(xarm_.pid),
+            config_.robot.connect_timeout_sec,
+            config_.robot.state_freshness_sec);
+      }
+      if (connection.phase != RobotConnectionPhase::kReady) {
+        return JsonError(409, "机械臂尚未收到新鲜反馈，不能正式运行",
+                         "robot_not_ready");
+      }
+      if (!connection.calibration_confirmed) {
+        return JsonError(409, "请先确认当前标定适用于已连接机械臂",
+                         "calibration_not_confirmed");
+      }
     }
 
     std::map<std::string, std::string> form = request.form;
@@ -2911,7 +3070,7 @@ class CalibrationUiNode {
     AddLog("runtime", "info", "started " + mode + ", backup=" +
                               result.backup_path.string());
     return JsonResponse("{\"backup_path\":" + Q(result.backup_path.string()) +
-                            ",\"command\":" + Q(command.str()) + "}",
+                            ",\"mode\":" + Q(mode) + "}",
                         "runtime started");
   }
 
@@ -2991,6 +3150,8 @@ class CalibrationUiNode {
   http::SimpleHttpServer server_;
 
   mutable std::mutex mutex_;
+  std::mutex xarm_lifecycle_mutex_;
+  std::condition_variable xarm_feedback_ready_;
   std::mutex tray_verify_request_mutex_;
   std::condition_variable fresh_frame_ready_;
   std::mutex circle_request_mutex_;
@@ -3005,7 +3166,11 @@ class CalibrationUiNode {
   ros::Time latest_frame_time_;
   ros::Time latest_pose_time_;
   std::array<double, 6> latest_pose_{0.0, 0.0, 0.0, 3.14, 0.0, 0.0};
+  std::array<double, 6> latest_joint_angles_{0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
   bool have_pose_ = false;
+  bool have_joint_angles_ = false;
+  std::uint64_t xarm_feedback_generation_ = 0;
+  RobotConnectionTracker xarm_connection_;
   TrayVerificationState tray_verification_;
 
   ProcessInfo camera_;
