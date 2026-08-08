@@ -49,6 +49,7 @@ include_directories(
 # can stay thin and mostly act as glue / orchestration layers.
 add_library(letbe_core
   src/arrival_monitor.cpp
+  src/j6_safety_planner.cpp
   src/motion_sequence.cpp
   src/pick_place_waypoints.cpp
   src/robot_connection.cpp
@@ -404,6 +405,12 @@ if(CATKIN_ENABLE_TESTING)
                    test/test_pick_place_waypoints.cpp)
   if(TARGET test_pick_place_waypoints)
     target_link_libraries(test_pick_place_waypoints letbe_core)
+  endif()
+
+  catkin_add_gtest(test_j6_safety_planner
+                   test/test_j6_safety_planner.cpp)
+  if(TARGET test_j6_safety_planner)
+    target_link_libraries(test_j6_safety_planner letbe_core)
   endif()
 
   catkin_add_gtest(test_z_shape_reference_points test/test_z_shape_reference_points.cpp)
