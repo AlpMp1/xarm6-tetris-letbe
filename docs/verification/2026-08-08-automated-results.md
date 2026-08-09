@@ -131,3 +131,46 @@ git -C "${clone_tmp}/xarm6-tetris-letbe" submodule status --recursive
 - 带吸盘、方块和实际线缆的全流程。
 
 这些项目必须按硬件安全阶梯实测并单独记录，不能由单元测试替代。
+
+## 2026-08-09 IK 分支连续性修复增量验收
+
+本次增量基于公开根提交 `36e5a7c`（本段证据提交前）和 xArm fork 提交
+`e822f1723470e2c485d90d31f436bf8a0fa0fc11`。新增内容包括只读
+`/xarm/solve_fk`、严格 FK 客户端、无种子 IK 的有界重试，以及全程预检和可选
+`joint_ik` 端点的统一接入。
+
+清除 ROS/catkin overlay 环境变量后的完整构建和测试再次执行成功：
+
+```text
+Summary: 430 tests, 0 errors, 0 failures, 0 skipped
+```
+
+前端两个 JavaScript 文件的 `node --check` 均返回0。`git diff --check` 无错误；
+唯一保留的工作树改动仍是用户自己的 `src/letbe/config/app.yaml` 数字格式变化，
+它不在任何提交中。
+
+实机只读验证发现并纠正了设计过程中的重要假设：人工
+`J4+180°、J5取反、J6+180°` 候选会造成约116.8 mm位置偏差，因此最终代码完全
+不做关节代数改写。对失败目标100次 IK 查询得到20次坏分支，最长连续坏分支3次；
+实际有界回放在第3次取得完整连续解，控制器 FK 最大误差为：
+
+```text
+XYZ:      0.000020142 mm
+rotation: 0.000006011 deg
+```
+
+详细原始/选择关节和安全状态见
+`docs/verification/2026-08-09-wrist-branch-replay.md`。回放没有调用运动、使能、清错、
+吸盘或 IO 服务。
+
+公开远端复验结果：
+
+```text
+root:       36e5a7c0e78b8dd3d615e9d46b9f9e8fcb5b0fb1
+Orbbec:     51018bd5bb111e6cd6ff583f1625e5f3b57174b1
+xarm_ros:   e822f1723470e2c485d90d31f436bf8a0fa0fc11
+```
+
+全新 GitHub 克隆中存在 `SolveFK.srv`、连续分支解析器和10次总尝试上限，根仓库及
+两个子模块工作树无改动。该证据仍不等价于机械臂完整34步实机验收；下一阶段必须
+从工作区清空、急停可达、吸盘空载和线缆余量可见的低速阶梯开始。
