@@ -314,6 +314,18 @@ target_link_libraries(bd_height_fit
 )
 
 if(CATKIN_ENABLE_TESTING)
+  catkin_add_gtest(test_public_repository_contract
+                   test/test_public_repository_contract.cpp)
+  if(TARGET test_public_repository_contract)
+    target_compile_definitions(test_public_repository_contract PRIVATE
+      LETBE_LICENSE_PATH="${CMAKE_CURRENT_SOURCE_DIR}/../../LICENSE"
+      LETBE_PACKAGE_XML_PATH="${CMAKE_CURRENT_SOURCE_DIR}/package.xml"
+      LETBE_APP_CONFIG_PATH="${CMAKE_CURRENT_SOURCE_DIR}/config/app.yaml"
+      LETBE_CALIBRATION_UI_SOURCE_PATH="${CMAKE_CURRENT_SOURCE_DIR}/src/calibration_ui_node.cpp"
+      LETBE_SPEED_REPORT_SOURCE_PATH="${CMAKE_CURRENT_SOURCE_DIR}/src/speed_report_compare_node.cpp"
+    )
+  endif()
+
   catkin_add_gtest(test_top_face_detector test/test_top_face_detector.cpp)
   if(TARGET test_top_face_detector)
     target_link_libraries(test_top_face_detector

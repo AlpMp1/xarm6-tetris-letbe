@@ -1,18 +1,10 @@
 # ------------------------------------------------------------------------------
-# letbe 第一版主配置
+# letbe 主配置
 # 目标平台：Ubuntu 20.04 + ROS1 Noetic + Gemini 335 + xArm
 #
-# 这份配置尽量写成“看文件就知道工程怎么跑”的样子。
-# 推荐你按下面顺序阅读：
-# 1. 先看 camera / robot，弄清楚这套工程是给哪台相机、哪台机械臂准备的
-# 2. 再看 vision，弄清楚视觉链怎么分割、为什么会漏块
-# 3. 再看 calibration，弄清楚像素坐标和棋盘坐标如何变成机械臂平面坐标
-# 4. 最后看 execution / move_service，弄清楚什么时候真正执行、怎么抓、怎么放
-#
-# 当前工程保留的老语义：
-# - 参与识别的是 35 个块
-# - 策略输出仍然保持旧语义，只拼 34 步
-# - 只有识别到 35 个块时，planner_node 才允许进入策略与执行
+# 公开仓库采用保守默认值：机械臂 IP 留空、dry_run 开启、高位关节传送关闭。
+# 首次部署必须完成设备连接、标定和低速验证，不能直接复用示例标定系数实机运行。
+# 正式任务识别 35 个块，生成并执行 34 个放置命令。
 # ------------------------------------------------------------------------------
 
 camera:
@@ -36,7 +28,7 @@ camera:
   color_image_topic: "/camera/color/image_rect_color"
 
   # 下面三个参数当前主要承担“记录现场约束”的作用。
-  # 第一版代码不会强制检查分辨率是否完全匹配，但建议和相机驱动启动参数保持一致。
+  # 业务代码不会强制检查分辨率是否完全匹配，建议和相机驱动启动参数保持一致。
   color_width: 1280
   color_height: 720
   color_fps: 30
@@ -71,7 +63,7 @@ vision:
   mirror_image: false
 
   # 是否先做 C++ 版 kmeans 预聚类，再走灰度 + OTSU + 反相 + 腐蚀。
-  # 旧 Or 工程是写盘后再调 python；现在已经改成纯 C++，部署和调试都更稳定。
+  # 关闭后可直接比较无 kmeans 的灰度分割结果。
   # 如果现场发现 kmeans 反而让边缘更差，可以先关掉做对比。
   use_kmeans: true
   kmeans_clusters: 3
@@ -90,7 +82,7 @@ vision:
   contour_max_area: 2.0e+04
 
   # 长宽比分类区间。
-  # 第一版沿用老工程语义：
+  # 形状分类语义：
   # - 接近 1 的判为 ORANGE（正方块）
   # - 很细长的判为 RED（长条）
   # - 中间那段判为 coded piece，再通过 2x3 内码识别成 YELLOW / PURPLE / GREEN / BLUE / BROWN
@@ -148,7 +140,7 @@ vision:
   expected_total_targets: 35
 
   # 是否对同色块做稳定排序。
-  # 建议第一版保持 true，目的不是追求“最聪明”，而是先让“同样摆法 -> 同样取料顺序”更可复现。
+  # 建议保持 true，让相同摆法得到可复现的取料顺序。
   sort_targets_by_position: true
 
   # 是否保存调试图。
@@ -157,11 +149,11 @@ vision:
   debug_output_dir: "/tmp/letbe_debug"
 
 strategy:
-  # 老策略模板路径。
+  # 策略模板路径。
   # launch 文件里会自动覆盖成 $(find letbe)/data/t.txt，通常不需要手改。
   template_path: ""
 
-  # 旧策略语义不改：35 个块参与计数，但只输出 34 步。
+  # 35 个块参与识别与计数，必选任务输出 34 步。
   expected_commands: 34
 
   # 抓放参考点模式：
@@ -368,6 +360,8 @@ path_optimization:
   log_each_step: true
 
 calibration:
+  # 下列系数来自一套具体设备，仅用于展示格式和作为调试起点。
+  # 更换机械臂、相机安装、工作台或托盘位置后必须重新标定。
   # --------------------------------------------------------------------------
   # pick_transform：相机像素坐标 -> 机械臂抓取平面 (x, y)
   # --------------------------------------------------------------------------
@@ -478,7 +472,7 @@ execution:
   # 真实路径耗时导出。正式比赛默认关闭；速度报告 launch 会自动打开。
   # 输出每步一行 path_time_steps.csv 和一行总表 path_time_summary.csv。
   timing_report_enabled: false
-  timing_report_output_dir: "/home/lhy/xarm_ws/src/letbe/speed_report/assets"
+  timing_report_output_dir: "/tmp/letbe_speed_report"
   timing_report_label: "run"
 
   # 按“当前内部物理颜色名”的抓取 X 微调，单位 mm，默认全部关闭。
@@ -636,13 +630,13 @@ move_service:
   # 第一版默认用 plane，现场采样点 >= 9 且平面残差明显时再尝试 quadratic。
   pick_z_model:
     type: "quadratic"
-    # Fitted from current bd/runtime/bd_rect/pick_pairs.csv.
+    # 设备相关示例：由一次 pick_pairs.csv 标定拟合得到，部署时必须重新采样。
     # Fit residuals: training_rms=0.0449mm, training_max=0.0774mm, LOO_rms=0.1324mm.
     # Shifted down by 2mm so the suction cup compresses slightly below the measured top face.
     coefficients: [1.4811891e-05, 1.7363875e-05, 3.25227e-07, -0.005867704879, 0.000992122901, 93.899064]
   place_z_model:
     type: "plane"
-    # Fitted from current bd/runtime/bd_rect/place_pairs.csv.
+    # 设备相关示例：由一次 place_pairs.csv 标定拟合得到，部署时必须重新采样。
     # Fit residuals: training_rms=0.2252mm, training_max=0.3250mm, LOO_rms=0.3435mm.
     # Shifted up by 2mm because the calibration points were recorded as tight contact points.
     coefficients: [0.005407671635, -0.000410712274, 107.48634]

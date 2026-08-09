@@ -403,7 +403,7 @@ class SpeedReportCompareNode {
   image_transport::ImageTransport image_transport_;
   image_transport::Subscriber image_sub_;
   AppConfig base_config_;
-  std::string output_root_ = "/home/lhy/xarm_ws/src/letbe/speed_report/assets";
+  std::string output_root_ = "/tmp/letbe_speed_report";
   bool finished_ = false;
 };
 

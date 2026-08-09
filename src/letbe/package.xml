@@ -4,7 +4,7 @@
   <version>0.1.0</version>
   <description>Refactored ROS1 Noetic puzzle assembly package for Gemini 335 and xArm.</description>
 
-  <maintainer email="maintainer@example.com">Voyager</maintainer>
+  <maintainer email="AlpMp1@users.noreply.github.com">AlpMp1</maintainer>
   <license>MIT</license>
 
   <buildtool_depend>catkin</buildtool_depend>

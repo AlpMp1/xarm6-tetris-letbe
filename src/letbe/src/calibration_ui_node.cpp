@@ -493,13 +493,19 @@ class CalibrationUiNode {
       return false;
     }
 
+    const std::string package_root = ros::package::getPath("letbe");
+    if (package_root.empty()) {
+      ROS_ERROR("cannot resolve the letbe package path");
+      return false;
+    }
+
     pnh_.param("workspace_root", workspace_root_, std::string());
     pnh_.param("web_root", web_root_,
-               std::string("/home/lhy/xarm_ws/src/letbe/web/calibration_ui"));
+               (fs::path(package_root) / "web/calibration_ui").string());
     pnh_.param("bd_rect_root", bd_rect_root_,
-               std::string("/home/lhy/xarm_ws/src/letbe/bd/runtime/bd_rect"));
+               (fs::path(package_root) / "bd/runtime/bd_rect").string());
     pnh_.param("app_config_path", app_config_path_,
-               std::string("/home/lhy/xarm_ws/src/letbe/config/app.yaml"));
+               (fs::path(package_root) / "config/app.yaml").string());
     pnh_.param("http_port", http_port_, 8088);
 
     if (!workspace_root_.empty()) {
@@ -509,7 +515,7 @@ class CalibrationUiNode {
           << workspace_root_ << ")");
     }
     ROS_INFO_STREAM("calibration UI ROS provenance: letbe="
-                    << ros::package::getPath("letbe")
+                    << package_root
                     << ", ROS_PACKAGE_PATH="
                     << EnvironmentValue("ROS_PACKAGE_PATH"));
 
