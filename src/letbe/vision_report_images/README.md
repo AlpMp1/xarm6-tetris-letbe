@@ -1,15 +1,8 @@
-# Vision Report Images
+# 视觉调试输出
 
-This folder is the default output directory for detailed vision pipeline images.
+`vision_debug.launch` 按 Enter 保存当前帧的阶段图，通常包括 raw、working、kmeans、gray、
+Otsu、inverted、final mask、top-face 和 annotated。该目录只作为可选本地输出位置；生成
+图片不是运行依赖，也不应默认提交。
 
-Generated file stages:
-
-- `00_raw`: subscribed camera image
-- `01_working`: image after optional mirror
-- `02_preprocessed_kmeans`: image after k-means preprocessing, or original working image when k-means is disabled
-- `03_gray`: grayscale image
-- `04_otsu_binary`: raw OTSU binary output
-- `05_inverted`: inverted binary image
-- `06_final_mask`: final mask after morphology
-- `07_topface`: optional top-face refinement mask
-- `08_annotated`: final detection, classification, and selected pick points
+推荐把临时调试输出写到 `/tmp/letbe_debug`。视觉链路说明见
+[`docs/05-vision.md`](../../../docs/05-vision.md)。
