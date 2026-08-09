@@ -25,6 +25,7 @@
 #include <xarm_msgs/RobotMsg.h>
 #include <xarm_msgs/SetAxis.h>
 #include <xarm_msgs/SetInt16.h>
+#include <xarm_msgs/SolveFK.h>
 #include <xarm_msgs/SolveIK.h>
 
 #include "letbe/ExecutionStatus.h"
@@ -33,6 +34,7 @@
 #include "letbe/pick_place_waypoints.h"
 #include "letbe/runtime_config.h"
 #include "letbe/vision_pipeline.h"
+#include "letbe/wrist_branch_continuity.h"
 #include "letbe/xarm_planning_client.h"
 #include "letbe/yaw_candidates.h"
 
@@ -320,6 +322,8 @@ class PlannerNode {
           config_.move_service.set_state_service);
       solve_ik_client_ = nh_.serviceClient<xarm_msgs::SolveIK>(
           RobotServiceName(config_.robot.ros_namespace, "solve_ik"));
+      solve_fk_client_ = nh_.serviceClient<xarm_msgs::SolveFK>(
+          RobotServiceName(config_.robot.ros_namespace, "solve_fk"));
       check_joint_path_client_ = nh_.serviceClient<xarm_msgs::CheckJointPath>(
           RobotServiceName(config_.robot.ros_namespace, "check_joint_path"));
       move_joint_client_ = nh_.serviceClient<xarm_msgs::Move>(
@@ -328,6 +332,9 @@ class PlannerNode {
       XarmPlanningCalls planning_calls;
       planning_calls.solve_ik = [this](xarm_msgs::SolveIK* service) {
         return service != nullptr && solve_ik_client_.call(*service);
+      };
+      planning_calls.solve_fk = [this](xarm_msgs::SolveFK* service) {
+        return service != nullptr && solve_fk_client_.call(*service);
       };
       planning_calls.check_joint_path =
           [this](xarm_msgs::CheckJointPath* service) {
@@ -477,6 +484,38 @@ class PlannerNode {
         DegreesToRadians(command.place_compensation_yaw_deg));
   }
 
+  WristBranchResult ResolveIkForPath(
+      const Pose6& target, const Joint6& previous, int display_step,
+      std::size_t sample_index) const {
+    const IkResult raw = planning_client_->SolvePose(target);
+    if (!raw.ok) {
+      WristBranchResult failure;
+      failure.reason = "IK failed: " + raw.message;
+      return failure;
+    }
+
+    WristBranchResult result = ResolveContinuousWristBranch(
+        previous, raw.joints, target,
+        DegreesToRadians(config_.transfer_motion.max_joint_jump_deg),
+        [this](const Joint6& candidate) {
+          const FkResult fk = planning_client_->SolveJoints(candidate);
+          return ForwardPoseCheck{fk.ok, fk.pose, fk.message};
+        });
+    if (result.repaired) {
+      ROS_INFO_STREAM(
+          "FK-proven wrist branch repair step=" << display_step
+          << " sample=" << sample_index
+          << " raw_j4_deg=" << raw.joints[3] * kRadToDeg
+          << " selected_j4_deg=" << result.joints[3] * kRadToDeg
+          << " raw_j6_deg=" << raw.joints[5] * kRadToDeg
+          << " selected_j6_deg=" << result.joints[5] * kRadToDeg
+          << " fk_xyz_error_mm=" << result.max_position_error_mm
+          << " fk_rotation_error_deg="
+          << result.max_orientation_error_rad * kRadToDeg);
+    }
+    return result;
+  }
+
   bool BuildKinematicCandidates(
       const RobotCommand& command, const Pose6& start_pose,
       const Joint6& start_joints,
@@ -491,8 +530,6 @@ class PlannerNode {
     }
 
     const double pick_yaw = CandidatePickYaw(start_pose);
-    const double maximum_other_jump =
-        DegreesToRadians(config_.transfer_motion.max_joint_jump_deg);
     const double max_rotation = DegreesToRadians(
         config_.j6_control.cartesian_sample_rotation_deg);
 
@@ -526,32 +563,22 @@ class PlannerNode {
       Joint6 previous_joints = start_joints;
       Pose6 previous_pose = start_pose;
       bool candidate_ok = true;
+      std::size_t sample_index = 0;
       for (const Pose6& sample_pose : samples) {
-        const IkResult ik = planning_client_->SolvePose(sample_pose);
-        if (!ik.ok) {
+        ++sample_index;
+        const WristBranchResult resolved = ResolveIkForPath(
+            sample_pose, previous_joints,
+            DisplayStepIndex(command.step_index), sample_index);
+        if (!resolved.ok) {
           ROS_WARN_STREAM("discarding J6 candidate " << semantic_index
                           << " at step "
                           << DisplayStepIndex(command.step_index)
-                          << ": IK failed: " << ik.message);
+                          << " sample " << sample_index << ": "
+                          << resolved.reason);
           candidate_ok = false;
           break;
         }
-        Joint6 joints = ik.joints;
-        joints[5] = UnwrapNear(previous_joints[5], joints[5]);
-        for (std::size_t joint = 0; joint < 5; ++joint) {
-          if (std::abs(joints[joint] - previous_joints[joint]) >
-              maximum_other_jump) {
-            ROS_WARN_STREAM("discarding J6 candidate " << semantic_index
-                            << " at step "
-                            << DisplayStepIndex(command.step_index)
-                            << ": IK branch jumps at J" << (joint + 1));
-            candidate_ok = false;
-            break;
-          }
-        }
-        if (!candidate_ok) {
-          break;
-        }
+        const Joint6& joints = resolved.joints;
         candidate.path_length_mm += std::hypot(
             std::hypot(sample_pose[0] - previous_pose[0],
                        sample_pose[1] - previous_pose[1]),
@@ -661,20 +688,23 @@ class PlannerNode {
     const auto waypoints = BuildPickPlaceWaypoints(
         config_.move_service, command->pick_mm, command->place_mm,
         command->pick_yaw_rad, command->place_yaw_rad);
-    const IkResult lift_ik = planning_client_->SolvePose(waypoints[2]);
-    if (!lift_ik.ok) {
+    const int display_step = DisplayStepIndex(command->step_index);
+    const WristBranchResult lift = ResolveIkForPath(
+        waypoints[2], state.joints, display_step, 1);
+    if (!lift.ok) {
       return FallBackOrRejectJointTransfer(
-          command, "pick-lift IK failed: " + lift_ik.message);
+          command, "pick-lift IK failed: " + lift.reason);
     }
-    const IkResult transfer_ik = planning_client_->SolvePose(waypoints[3]);
-    if (!transfer_ik.ok) {
+    const WristBranchResult approach = ResolveIkForPath(
+        waypoints[3], lift.joints, display_step, 2);
+    if (!approach.ok) {
       return FallBackOrRejectJointTransfer(
-          command, "place-approach IK failed: " + transfer_ik.message);
+          command, "place-approach IK failed: " + approach.reason);
     }
 
     const JointTransferPlan transfer = PlanJointTransfer(
         config_.j6_control, config_.transfer_motion, state.joints,
-        lift_ik.joints, transfer_ik.joints);
+        lift.joints, approach.joints);
     if (!transfer.ok) {
       return FallBackOrRejectJointTransfer(command, transfer.reason);
     }
@@ -1838,6 +1868,7 @@ class PlannerNode {
   ros::ServiceClient set_mode_client_;
   ros::ServiceClient set_state_client_;
   ros::ServiceClient solve_ik_client_;
+  ros::ServiceClient solve_fk_client_;
   ros::ServiceClient check_joint_path_client_;
   ros::ServiceClient move_joint_client_;
   ros::Subscriber state_sub_;
