@@ -6,6 +6,7 @@
 
 #include <xarm_msgs/CheckJointPath.h>
 #include <xarm_msgs/Move.h>
+#include <xarm_msgs/SolveFK.h>
 #include <xarm_msgs/SolveIK.h>
 
 #include "letbe/motion_result.h"
@@ -24,6 +25,13 @@ struct IkResult {
   std::string message;
 };
 
+struct FkResult {
+  bool ok = false;
+  int controller_ret = 0;
+  Pose6 pose{};
+  std::string message;
+};
+
 struct PathCheckResult {
   bool ok = false;
   int controller_ret = 0;
@@ -34,6 +42,7 @@ struct PathCheckResult {
 
 struct XarmPlanningCalls {
   std::function<bool(xarm_msgs::SolveIK*)> solve_ik;
+  std::function<bool(xarm_msgs::SolveFK*)> solve_fk;
   std::function<bool(xarm_msgs::CheckJointPath*)> check_joint_path;
   std::function<bool(xarm_msgs::Move*)> move_joint;
   std::function<RobotStateSnapshot()> read_state;
@@ -55,6 +64,7 @@ class XarmPlanningClient {
   XarmPlanningClient(XarmPlanningCalls calls, XarmPlanningOptions options);
 
   IkResult SolvePose(const Pose6& pose) const;
+  FkResult SolveJoints(const Joint6& joints) const;
   PathCheckResult CheckJointPath(const std::vector<Joint6>& waypoints,
                                  double speed_rad_s,
                                  double acc_rad_s2) const;

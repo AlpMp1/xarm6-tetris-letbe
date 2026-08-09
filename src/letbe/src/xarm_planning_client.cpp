@@ -127,6 +127,44 @@ IkResult XarmPlanningClient::SolvePose(const Pose6& pose) const {
   return result;
 }
 
+FkResult XarmPlanningClient::SolveJoints(const Joint6& joints) const {
+  FkResult result;
+  if (!AllFinite(joints)) {
+    result.message = "FK joints must contain six finite values";
+    return result;
+  }
+  if (!calls_.solve_fk) {
+    result.message = "FK transport callback is unavailable";
+    return result;
+  }
+
+  xarm_msgs::SolveFK service;
+  service.request.joints.assign(joints.begin(), joints.end());
+  if (!calls_.solve_fk(&service)) {
+    result.message = "FK service transport failure";
+    return result;
+  }
+
+  result.controller_ret = service.response.ret;
+  result.message = service.response.message;
+  if (service.response.ret != 0) {
+    return result;
+  }
+  if (service.response.pose.size() != result.pose.size()) {
+    result.message = "FK service must return exactly six pose values";
+    return result;
+  }
+  if (!AllFinite(service.response.pose)) {
+    result.message = "FK service returned a non-finite pose";
+    return result;
+  }
+
+  std::copy(service.response.pose.begin(), service.response.pose.end(),
+            result.pose.begin());
+  result.ok = true;
+  return result;
+}
+
 PathCheckResult XarmPlanningClient::CheckJointPath(
     const std::vector<Joint6>& waypoints, double speed_rad_s,
     double acc_rad_s2) const {

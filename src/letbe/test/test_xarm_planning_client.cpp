@@ -12,6 +12,7 @@ constexpr double kPi = 3.14159265358979323846;
 letbe::XarmPlanningCalls BaseCalls() {
   letbe::XarmPlanningCalls calls;
   calls.solve_ik = [](xarm_msgs::SolveIK*) { return false; };
+  calls.solve_fk = [](xarm_msgs::SolveFK*) { return false; };
   calls.check_joint_path = [](xarm_msgs::CheckJointPath*) { return false; };
   calls.move_joint = [](xarm_msgs::Move*) { return false; };
   calls.read_state = [] { return letbe::RobotStateSnapshot{}; };
@@ -75,6 +76,88 @@ TEST(XarmPlanningClientTest, SolvePoseRejectsNonFiniteJoints) {
 
   EXPECT_FALSE(result.ok);
   EXPECT_NE(std::string::npos, result.message.find("finite"));
+}
+
+TEST(XarmPlanningClientTest, SolveJointsRejectsTransportFailure) {
+  const letbe::XarmPlanningClient client(BaseCalls(),
+                                         letbe::XarmPlanningOptions{});
+
+  const letbe::FkResult result = client.SolveJoints(letbe::Joint6{});
+
+  EXPECT_FALSE(result.ok);
+  EXPECT_NE(std::string::npos, result.message.find("transport"));
+}
+
+TEST(XarmPlanningClientTest, SolveJointsRejectsControllerFailure) {
+  auto calls = BaseCalls();
+  calls.solve_fk = [](xarm_msgs::SolveFK* service) {
+    service->response.ret = 23;
+    service->response.message = "FK unavailable";
+    return true;
+  };
+  const letbe::XarmPlanningClient client(calls,
+                                         letbe::XarmPlanningOptions{});
+
+  const letbe::FkResult result = client.SolveJoints(letbe::Joint6{});
+
+  EXPECT_FALSE(result.ok);
+  EXPECT_EQ(23, result.controller_ret);
+  EXPECT_EQ("FK unavailable", result.message);
+}
+
+TEST(XarmPlanningClientTest, SolveJointsRejectsWrongPoseCount) {
+  auto calls = BaseCalls();
+  calls.solve_fk = [](xarm_msgs::SolveFK* service) {
+    service->response.ret = 0;
+    service->response.pose = {1, 2, 3, 4, 5};
+    return true;
+  };
+  const letbe::XarmPlanningClient client(calls,
+                                         letbe::XarmPlanningOptions{});
+
+  const letbe::FkResult result = client.SolveJoints(letbe::Joint6{});
+
+  EXPECT_FALSE(result.ok);
+  EXPECT_NE(std::string::npos, result.message.find("six"));
+}
+
+TEST(XarmPlanningClientTest, SolveJointsRejectsNonFinitePose) {
+  auto calls = BaseCalls();
+  calls.solve_fk = [](xarm_msgs::SolveFK* service) {
+    service->response.ret = 0;
+    service->response.pose = {
+        1, 2, 3, 4, 5, std::numeric_limits<float>::infinity()};
+    return true;
+  };
+  const letbe::XarmPlanningClient client(calls,
+                                         letbe::XarmPlanningOptions{});
+
+  const letbe::FkResult result = client.SolveJoints(letbe::Joint6{});
+
+  EXPECT_FALSE(result.ok);
+  EXPECT_NE(std::string::npos, result.message.find("finite"));
+}
+
+TEST(XarmPlanningClientTest, SolveJointsCopiesRequestAndSuccessfulPose) {
+  auto calls = BaseCalls();
+  const letbe::Joint6 joints{0.1, -0.2, 0.3, -0.4, 0.5, -0.6};
+  const letbe::Pose6 pose{100, 200, 300, 1.0, 0.0, -1.0};
+  calls.solve_fk = [joints, pose](xarm_msgs::SolveFK* service) {
+    EXPECT_EQ(std::vector<float>(joints.begin(), joints.end()),
+              service->request.joints);
+    service->response.ret = 0;
+    service->response.message = "solved";
+    service->response.pose.assign(pose.begin(), pose.end());
+    return true;
+  };
+  const letbe::XarmPlanningClient client(calls,
+                                         letbe::XarmPlanningOptions{});
+
+  const letbe::FkResult result = client.SolveJoints(joints);
+
+  EXPECT_TRUE(result.ok) << result.message;
+  EXPECT_EQ(pose, result.pose);
+  EXPECT_EQ("solved", result.message);
 }
 
 TEST(XarmPlanningClientTest, PathFailurePreservesControllerDetails) {
