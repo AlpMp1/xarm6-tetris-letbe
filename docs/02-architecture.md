@@ -108,8 +108,8 @@ calibration_ui_node
 | `src/letbe/src/top_face_refiner.cpp` | HSV 顶面候选与质量门槛 |
 | `src/letbe/src/runtime_config.cpp`、`vision_pipeline.cpp` | XY/Z 模型读取与坐标解析 |
 | `src/letbe/src/strategy.cpp` | 必选和进阶放置策略 |
-| `src/letbe/src/path_optimizer.cpp` | 同色实物块分配与路径代价 |
-| `src/letbe/src/j6_planner.cpp` | 等价角、全轮搜索和解缠决策 |
+| `src/letbe/src/vision_pipeline.cpp` | 坐标解析、同色实物块分配与路径代价 |
+| `src/letbe/src/j6_safety_planner.cpp`、`j6_run_search.cpp` | 等价角、全轮搜索和解缠决策 |
 | `src/letbe/src/planner_node.cpp` | 一轮任务编排与预检 |
 | `src/letbe/src/move_service_node.cpp` | 单块真实运动执行 |
 | `src/letbe/src/calibration_ui_node.cpp` | HTTP 控制面和子进程生命周期 |
