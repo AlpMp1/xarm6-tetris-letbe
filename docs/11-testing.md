@@ -14,7 +14,7 @@ catkin_make run_tests -j2
 catkin_test_results build/test_results
 ```
 
-最后一行必须是 0 errors、0 failures。当前文档发布前的基线是 479 个测试断言；数量会随
+最后一行必须是 0 errors、0 failures。当前文档发布前的基线是 482 个测试断言；数量会随
 测试演进，是否通过应以本次 `catkin_test_results` 为准。
 
 若当前 shell 曾 source 其他 catkin 工作空间并造成包串用，开一个新终端，或在受控环境
