@@ -28,6 +28,10 @@ TEST(CalibrationUiWorkspaceInheritance,
             std::string::npos);
   EXPECT_NE(source.find("roslaunch letbe full_system.launch"),
             std::string::npos);
+  EXPECT_NE(source.find("::execl(\"/bin/bash\", \"bash\", \"-c\""),
+            std::string::npos);
+  EXPECT_EQ(source.find("::execl(\"/bin/bash\", \"bash\", \"-lc\""),
+            std::string::npos);
 }
 
 TEST(CalibrationUiWorkspaceInheritance,

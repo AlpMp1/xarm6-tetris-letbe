@@ -12,7 +12,9 @@
 
 - Do not modify or stage `src/letbe/config/app.yaml`.
 - Camera, rectification, xArm driver, and full-system child processes must inherit the UI process environment.
-- Do not source a workspace inside any child-process command.
+- Do not source a workspace inside any child-process command, and use
+  non-login `bash -c` so shell startup files cannot replace the inherited
+  environment.
 - Keep the existing HTTP endpoints and process lifecycle behavior unchanged.
 - Retain `workspace_root` as an accepted launch argument, but do not use it to select binaries.
 
@@ -51,6 +53,10 @@ TEST(CalibrationUiWorkspaceInheritance, ChildCommandsDoNotResourceWorkspace) {
   EXPECT_NE(source.find("roslaunch xarm_bringup xarm6_server.launch"),
             std::string::npos);
   EXPECT_NE(source.find("roslaunch letbe full_system.launch"),
+            std::string::npos);
+  EXPECT_NE(source.find("::execl(\"/bin/bash\", \"bash\", \"-c\""),
+            std::string::npos);
+  EXPECT_EQ(source.find("::execl(\"/bin/bash\", \"bash\", \"-lc\""),
             std::string::npos);
 }
 
@@ -113,7 +119,10 @@ command << "roslaunch letbe full_system.launch "
         << "app_config_path:=" << ShellQuote(app_config_path_) << " ";
 ```
 
-Do not change `StartProcess`, endpoint routing, xArm IP validation, or runtime configuration writing.
+Do not change endpoint routing, xArm IP validation, runtime configuration
+writing, or `StartProcess` lifecycle behavior. Change only the shell mode
+inside `StartProcess` from login `bash -lc` to non-login `bash -c`; keep its
+process-group and exit handling unchanged.
 
 - [ ] **Step 2: Keep the old launch argument without letting it select binaries**
 

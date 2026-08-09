@@ -20,7 +20,7 @@ cd /home/lhy/xarm_ws && source devel/setup.bash
 
 ## 方案
 
-删除四类子进程命令前面的 `cd <workspace_root> && source devel/setup.bash &&`，直接执行对应的 `roslaunch` 或 `rosrun` 命令。ROS 子进程天然继承父进程的 `ROS_PACKAGE_PATH`、`CMAKE_PREFIX_PATH`、`PYTHONPATH` 和 `LD_LIBRARY_PATH`，因此包解析和动态库加载将与前端启动环境保持一致。
+删除四类子进程命令前面的 `cd <workspace_root> && source devel/setup.bash &&`，直接执行对应的 `roslaunch` 或 `rosrun` 命令。子进程使用非登录模式 `bash -c`，避免登录 Shell 启动文件再次加载其他工作空间。ROS 子进程天然继承父进程的 `ROS_PACKAGE_PATH`、`CMAKE_PREFIX_PATH`、`PYTHONPATH` 和 `LD_LIBRARY_PATH`，因此包解析和动态库加载将与前端启动环境保持一致。
 
 `workspace_root` 启动参数不再参与子进程选择。为避免扩大本次修复范围，可以暂时保留该参数的解析兼容旧启动命令，但不得再用它覆盖子进程环境。
 
