@@ -859,22 +859,6 @@ class PlannerNode {
         !config_.j6_control.auto_unwind_enabled) {
       return expansion;
     }
-    const double distance_from_center = std::abs(
-        state.joints[5] - DegreesToRadians(config_.j6_control.center_deg));
-    const double proactive_threshold = DegreesToRadians(
-        config_.j6_control.planning_limit_deg -
-        config_.j6_control.prediction_margin_deg);
-    const bool every_direct_transition_fell_back =
-        !expansion.transitions.empty() &&
-        std::all_of(expansion.transitions.begin(), expansion.transitions.end(),
-                    [](const J6RunTransition& transition) {
-                      return transition.cartesian_fallback;
-                    });
-    if (!expansion.transitions.empty() &&
-        distance_from_center < proactive_threshold &&
-        !every_direct_transition_fell_back) {
-      return expansion;
-    }
     if (state.pose[2] + config_.move_service.wait_position_tolerance_mm <
         config_.move_service.up_height_mm) {
       expansion.rejection_reasons.push_back(
