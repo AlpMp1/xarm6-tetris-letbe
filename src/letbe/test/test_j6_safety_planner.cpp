@@ -146,6 +146,33 @@ TEST(J6SafetyPlannerTest, ContinuitySwitchKeepsTheBaselineCandidate) {
   EXPECT_EQ(decision.selected_index, 0u);
 }
 
+TEST(J6SafetyPlannerTest, ContinuityMasterSwitchSuppressesAutomaticUnwind) {
+  J6ControlConfig disabled = SafetyConfig();
+  disabled.continuity_enabled = false;
+  disabled.auto_unwind_enabled = true;
+  Joint6 current{};
+  current[5] = Deg(140.0);
+
+  const J6StepDecision decision = Select(
+      current, {Candidate(0, {-140.0}), Candidate(1, {0.0})}, true, 0.0,
+      false, disabled);
+
+  EXPECT_NE(decision.code, J6DecisionCode::kUnwindThenReplan);
+  EXPECT_NE(decision.code, J6DecisionCode::kUseCandidate);
+}
+
+TEST(J6SafetyPlannerTest, ContinuityMasterSwitchKeepsHardLimitProtection) {
+  J6ControlConfig disabled = SafetyConfig();
+  disabled.continuity_enabled = false;
+  Joint6 current{};
+  current[5] = Deg(disabled.hard_limit_deg);
+
+  EXPECT_EQ(Select(current, {Candidate(0, {0.0})}, true, 0.0, false,
+                   disabled)
+                .code,
+            J6DecisionCode::kHardLimit);
+}
+
 TEST(J6SafetyPlannerTest, EnforcesPredictionMarginIndependently) {
   J6ControlConfig config = SafetyConfig();
   config.planning_limit_deg = 170.0;

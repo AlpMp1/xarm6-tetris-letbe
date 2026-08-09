@@ -278,7 +278,8 @@ J6StepDecision SelectJ6Step(
     return Use(*best);
   }
 
-  if (!carrying && j6_config.auto_unwind_enabled && !candidates.empty()) {
+  if (j6_config.continuity_enabled && !carrying &&
+      j6_config.auto_unwind_enabled && !candidates.empty()) {
     Joint6 after_unwind = current_joints;
     after_unwind[5] = DegToRad(j6_config.unwind_target_deg);
     if (std::abs(after_unwind[5] - center) < hard_limit) {
