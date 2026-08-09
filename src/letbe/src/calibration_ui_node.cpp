@@ -9,6 +9,7 @@
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
+#include <cstdlib>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -23,6 +24,7 @@
 #include <cv_bridge/cv_bridge.h>
 #include <image_transport/image_transport.h>
 #include <opencv2/imgcodecs.hpp>
+#include <ros/package.h>
 #include <ros/ros.h>
 #include <sensor_msgs/image_encodings.h>
 #include <xarm_msgs/ClearErr.h>
@@ -180,6 +182,11 @@ std::string ShellQuote(const std::string& text) {
   }
   out << "'";
   return out.str();
+}
+
+std::string EnvironmentValue(const char* name) {
+  const char* value = std::getenv(name);
+  return value == nullptr ? "<unset>" : std::string(value);
 }
 
 std::string TrimAscii(const std::string& text) {
@@ -486,7 +493,7 @@ class CalibrationUiNode {
       return false;
     }
 
-    pnh_.param("workspace_root", workspace_root_, std::string("/home/lhy/xarm_ws"));
+    pnh_.param("workspace_root", workspace_root_, std::string());
     pnh_.param("web_root", web_root_,
                std::string("/home/lhy/xarm_ws/src/letbe/web/calibration_ui"));
     pnh_.param("bd_rect_root", bd_rect_root_,
@@ -494,6 +501,17 @@ class CalibrationUiNode {
     pnh_.param("app_config_path", app_config_path_,
                std::string("/home/lhy/xarm_ws/src/letbe/config/app.yaml"));
     pnh_.param("http_port", http_port_, 8088);
+
+    if (!workspace_root_.empty()) {
+      ROS_WARN_STREAM(
+          "workspace_root is ignored; ROS child processes inherit the "
+          "calibration UI environment (requested="
+          << workspace_root_ << ")");
+    }
+    ROS_INFO_STREAM("calibration UI ROS provenance: letbe="
+                    << ros::package::getPath("letbe")
+                    << ", ROS_PACKAGE_PATH="
+                    << EnvironmentValue("ROS_PACKAGE_PATH"));
 
     camera_.name = "camera";
     rectified_.name = "rectified";
@@ -923,7 +941,7 @@ class CalibrationUiNode {
     }
     if (pid == 0) {
       ::setpgid(0, 0);
-      ::execl("/bin/bash", "bash", "-lc", command.c_str(), static_cast<char*>(nullptr));
+      ::execl("/bin/bash", "bash", "-c", command.c_str(), static_cast<char*>(nullptr));
       _exit(127);
     }
     process->pid = pid;
@@ -994,8 +1012,7 @@ class CalibrationUiNode {
           "bad_camera_settings");
     }
     std::ostringstream command;
-    command << "cd " << workspace_root_ << " && source devel/setup.bash && "
-            << "roslaunch orbbec_camera gemini_330_series.launch "
+    command << "roslaunch orbbec_camera gemini_330_series.launch "
             << "color_width:=1280 color_height:=720 color_fps:=30 "
             << "color_mirror:=false color_flip:=false color_powerline_freq:=50hz "
             << "enable_color_auto_exposure:=false "
@@ -1015,8 +1032,7 @@ class CalibrationUiNode {
 
   http::HttpResponse HandleStartRectified() {
     const std::string command =
-        "cd " + workspace_root_ +
-        " && source devel/setup.bash && ROS_NAMESPACE=/camera/color rosrun image_proc image_proc";
+        "ROS_NAMESPACE=/camera/color rosrun image_proc image_proc";
     std::string error;
     if (!StartProcess(&rectified_, command, &error)) {
       return JsonError(400, error, "process_start_failed");
@@ -1072,9 +1088,8 @@ class CalibrationUiNode {
                              feedback_before_start);
     }
     const std::string command =
-        "cd " + ShellQuote(workspace_root_) +
-        " && source devel/setup.bash && roslaunch xarm_bringup xarm6_server.launch robot_ip:=" +
-        ip + " report_type:=normal";
+        "roslaunch xarm_bringup xarm6_server.launch robot_ip:=" + ip +
+        " report_type:=normal";
     if (!StartProcess(&xarm_, command, &error)) {
       std::lock_guard<std::mutex> lock(mutex_);
       xarm_connection_.Stop();
@@ -3146,9 +3161,7 @@ class CalibrationUiNode {
     }
 
     std::ostringstream command;
-    command << "cd " << ShellQuote(workspace_root_)
-            << " && source devel/setup.bash && "
-            << "roslaunch letbe full_system.launch "
+    command << "roslaunch letbe full_system.launch "
             << "app_config_path:=" << ShellQuote(app_config_path_) << " "
             << "wait_for_vision_window_confirm:=true ";
     if (mode == "advanced") {

@@ -1,6 +1,6 @@
 <launch>
   <arg name="http_port" default="8088"/>
-  <arg name="workspace_root" default="/home/lhy/xarm_ws"/>
+  <arg name="workspace_root" default=""/>
   <arg name="web_root" default="$(find letbe)/web/calibration_ui"/>
   <arg name="bd_rect_root" default="$(find letbe)/bd/runtime/bd_rect"/>
   <arg name="app_config_path" default="$(find letbe)/config/app.yaml"/>

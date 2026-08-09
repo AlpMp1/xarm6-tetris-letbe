@@ -11,6 +11,7 @@ find_package(catkin REQUIRED COMPONENTS
   image_transport
   message_generation
   roscpp
+  roslib
   sensor_msgs
   std_msgs
   xarm_msgs
@@ -36,7 +37,7 @@ generate_messages(
 catkin_package(
   INCLUDE_DIRS include
   LIBRARIES letbe_core letbe_calibration
-  CATKIN_DEPENDS cv_bridge image_transport message_runtime roscpp sensor_msgs std_msgs xarm_msgs
+  CATKIN_DEPENDS cv_bridge image_transport message_runtime roscpp roslib sensor_msgs std_msgs xarm_msgs
 )
 
 include_directories(
