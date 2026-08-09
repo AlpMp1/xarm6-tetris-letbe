@@ -223,6 +223,57 @@ TEST(J6RunSearchTest, ReportsProgressForEverySuccessfulLayer) {
   }
 }
 
+TEST(J6RunSearchTest, CapturedLateDeadEndCanReviseEarlierChoice) {
+  constexpr std::size_t kCommands = 34;
+  const auto expand = [](std::size_t step,
+                         const J6RunSearchState& state) -> J6RunExpansion {
+    J6RunExpansion expansion;
+    if (step == 0) {
+      J6RunTransition greedy = Transition(0, 0.1, 0.1, 0.1, 0.1);
+      greedy.final_joints[0] = 1.0;
+      J6RunTransition globally_safe = Transition(1, 0.2, 0.2, 0.2, 0.2);
+      globally_safe.final_joints[0] = 2.0;
+      globally_safe.final_pose[5] = 0.2;
+      expansion.transitions = {greedy, globally_safe};
+      return expansion;
+    }
+
+    const bool safe_branch = state.joints[0] == 2.0;
+    if (step == 24 && !safe_branch) {
+      expansion.rejection_reasons = {
+          "captured step 25 has no candidate inside configured limits"};
+      return expansion;
+    }
+    J6RunTransition next = Transition(
+        0, 0.01 * static_cast<double>(step), 0.4, 0.1, 0.2,
+        step == 10, step == 15);
+    next.final_joints[0] = state.joints[0];
+    next.checked_path.front()[0] = state.joints[0];
+    next.final_pose = state.pose;
+    if (next.unwind_before) {
+      next.final_pose[5] = state.pose[5] + 0.5;
+    }
+    expansion.transitions = {next};
+    return expansion;
+  };
+
+  const FrozenJ6RunPlan plan =
+      letbe::SearchJ6Run(Pose6{}, Joint6{}, kCommands, 8, expand);
+
+  ASSERT_TRUE(plan.ok) << plan.reason;
+  ASSERT_EQ(plan.steps.size(), kCommands);
+  EXPECT_EQ(plan.steps.front().semantic_index, 1u);
+  EXPECT_EQ(plan.final_state.unwind_count, 1u);
+  EXPECT_EQ(plan.final_state.cartesian_fallback_count, 1u);
+  EXPECT_NE(plan.steps[15].final_pose[5], plan.steps[14].final_pose[5]);
+  for (const J6RunTransition& step : plan.steps) {
+    for (const Joint6& sample : step.checked_path) {
+      EXPECT_LT(std::abs(sample[5]), 150.0 * kPi / 180.0);
+      EXPECT_LT(std::abs(sample[5]), 180.0 * kPi / 180.0);
+    }
+  }
+}
+
 TEST(J6RunSearchTest, SeededCandidateGraphsKeepSuccessfulPlansFiniteAndBounded) {
   constexpr double kPlanningLimit = 2.0;
   constexpr double kHardLimit = 2.5;

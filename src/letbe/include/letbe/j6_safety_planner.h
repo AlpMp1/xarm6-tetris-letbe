@@ -76,6 +76,14 @@ J6StepDecision SelectJ6Step(
     double feedback_age_sec, bool carrying,
     const std::vector<KinematicYawCandidate>& candidates);
 
+// Revalidates one already frozen path against current feedback. This function
+// never selects a different semantic candidate and never requests an unwind.
+J6StepDecision ValidateFrozenJ6Path(
+    const J6ControlConfig& j6_config,
+    const TransferMotionConfig& transfer_config,
+    const Joint6& current_joints, bool feedback_available,
+    double feedback_age_sec, const KinematicYawCandidate& frozen_path);
+
 J6RunPlan PlanJ6Run(
     const J6ControlConfig& j6_config,
     const TransferMotionConfig& transfer_config,

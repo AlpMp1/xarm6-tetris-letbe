@@ -119,6 +119,30 @@ TEST(J6SafetyPlannerTest, RequestsUnwindOnlyBeforeSuction) {
   EXPECT_NE(disabled_code, J6DecisionCode::kUnwindThenReplan);
 }
 
+TEST(J6SafetyPlannerTest, FrozenPathValidationNeverRequestsUnwind) {
+  J6ControlConfig config = SafetyConfig();
+  config.hard_limit_deg = 360.0;
+  config.prediction_margin_deg = 0.0;
+  Joint6 current{};
+  current[5] = Deg(140.0);
+
+  const J6StepDecision decision = letbe::ValidateFrozenJ6Path(
+      config, TransferConfig(), current, true, 0.0,
+      Candidate(0, {-140.0}));
+
+  EXPECT_EQ(decision.code, J6DecisionCode::kNoSafeCandidate);
+  EXPECT_NE(decision.code, J6DecisionCode::kUnwindThenReplan);
+}
+
+TEST(J6SafetyPlannerTest, FrozenPathValidationAcceptsOnlyTheProvidedPath) {
+  const J6StepDecision decision = letbe::ValidateFrozenJ6Path(
+      SafetyConfig(), TransferConfig(), Joint6{}, true, 0.0,
+      Candidate(7, {10.0, 20.0}));
+
+  ASSERT_EQ(decision.code, J6DecisionCode::kUseCandidate);
+  EXPECT_EQ(decision.selected_index, 7u);
+}
+
 TEST(J6SafetyPlannerTest, RejectsMissingOrStaleFeedbackWhenSafetyIsOn) {
   const auto candidate = Candidate(0, {10.0});
   EXPECT_EQ(Select(Joint6{}, {candidate}, false).code,

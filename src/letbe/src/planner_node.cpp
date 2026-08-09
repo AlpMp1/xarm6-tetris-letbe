@@ -30,8 +30,10 @@
 
 #include "letbe/ExecutionStatus.h"
 #include "letbe/Move_once.h"
+#include "letbe/j6_run_search.h"
 #include "letbe/j6_safety_planner.h"
 #include "letbe/pick_place_waypoints.h"
+#include "letbe/preflight_attempt_latch.h"
 #include "letbe/runtime_config.h"
 #include "letbe/vision_pipeline.h"
 #include "letbe/wrist_branch_continuity.h"
@@ -49,6 +51,7 @@ enum class PlannerStage {
 
 constexpr double kRadToDeg = 180.0 / 3.14159265358979323846;
 constexpr std::size_t kMaxIkBranchAttempts = 10;
+constexpr std::size_t kJ6RunBeamWidth = 8;
 
 double SecondsSince(const ros::WallTime& start) {
   return (ros::WallTime::now() - start).toSec();
@@ -539,8 +542,12 @@ class PlannerNode {
     const double max_rotation = DegreesToRadians(
         config_.j6_control.cartesian_sample_rotation_deg);
 
+    const std::size_t semantic_count =
+        config_.j6_control.continuity_enabled
+            ? command.yaw_candidates.size()
+            : std::min<std::size_t>(1, command.yaw_candidates.size());
     for (std::size_t semantic_index = 0;
-         semantic_index < command.yaw_candidates.size(); ++semantic_index) {
+         semantic_index < semantic_count; ++semantic_index) {
       const YawPlacementCandidate& semantic =
           command.yaw_candidates[semantic_index];
       const cv::Point2d place_mm = CandidatePlaceMm(command, semantic);
@@ -646,7 +653,8 @@ class PlannerNode {
   bool CheckSelectedPath(const std::vector<Joint6>& path,
                          const std::string& label) const {
     if (!config_.transfer_motion.preflight_enabled) {
-      ROS_WARN_STREAM(label << ": controller path check disabled by config");
+      ROS_WARN_STREAM_THROTTLE(
+          5.0, label << ": controller path check disabled by config");
       return true;
     }
     const PathCheckResult check = planning_client_->CheckJointPath(
@@ -728,119 +736,253 @@ class PlannerNode {
     return true;
   }
 
-  bool PreflightRun(const std::vector<RobotCommand>& commands) const {
-    if (commands.size() !=
-        static_cast<std::size_t>(config_.strategy.expected_commands)) {
-      ROS_ERROR_STREAM("J6 preflight requires exactly "
-                       << config_.strategy.expected_commands
-                       << " commands, got " << commands.size());
-      return false;
+  void PublishPreflightStatus(const std::string& segment, int step_index,
+                              const std::string& message,
+                              const std::string& error_code = "") const {
+    letbe::ExecutionStatus status;
+    status.header.stamp = ros::Time::now();
+    status.source = "planner_node";
+    status.step_index = step_index;
+    status.segment = segment;
+    status.carrying = false;
+    status.transfer_mode = "global_j6";
+    status.error_code = error_code;
+    status.message = message;
+    planning_status_pub_.publish(status);
+  }
+
+  void AppendTransitionsFromState(
+      const RobotCommand& source, const Pose6& start_pose,
+      const Joint6& start_joints, const Joint6& cost_start_joints,
+      bool unwind_before, const std::vector<Joint6>& prefix_path,
+      J6RunExpansion* expansion) const {
+    std::vector<KinematicYawCandidate> candidates;
+    std::string error;
+    if (!BuildKinematicCandidates(source, start_pose, start_joints,
+                                  &candidates, &error)) {
+      expansion->rejection_reasons.push_back(error);
+      return;
     }
-    RobotStateSnapshot state = ReadState();
-    std::string state_error;
-    if (!ValidatePlanningState(state, &state_error)) {
-      ROS_ERROR_STREAM("J6 preflight rejected live state: " << state_error);
-      return false;
-    }
 
-    Pose6 predicted_pose = state.pose;
-    Joint6 predicted_joints = state.joints;
-    std::vector<std::vector<KinematicYawCandidate>> all_candidates;
-    std::vector<Joint6> selected_path;
-    std::vector<PlannedJ6Step> locally_planned;
-    all_candidates.reserve(commands.size());
-
-    for (const RobotCommand& command : commands) {
-      std::vector<KinematicYawCandidate> candidates;
-      std::string error;
-      if (!BuildKinematicCandidates(command, predicted_pose,
-                                    predicted_joints, &candidates, &error)) {
-        ROS_ERROR_STREAM("J6 preflight step "
-                         << DisplayStepIndex(command.step_index)
-                         << " failed: " << error);
-        return false;
-      }
-      J6StepDecision decision = SelectJ6Step(
-          config_.j6_control, config_.transfer_motion, predicted_joints,
-          true, 0.0, false, candidates);
-      bool unwind_before = false;
-      if (decision.code == J6DecisionCode::kUnwindThenReplan) {
-        predicted_joints[5] =
-            DegreesToRadians(config_.j6_control.unwind_target_deg);
-        selected_path.push_back(predicted_joints);
-        unwind_before = true;
-        decision = SelectJ6Step(
-            config_.j6_control, config_.transfer_motion, predicted_joints,
-            true, 0.0, false, candidates);
-      }
-      if (decision.code != J6DecisionCode::kUseCandidate ||
-          decision.selected_candidate_position >= candidates.size()) {
-        ROS_ERROR_STREAM("J6 preflight step "
-                         << DisplayStepIndex(command.step_index)
-                         << " rejected: " << decision.reason);
-        return false;
+    J6ControlConfig candidate_config = config_.j6_control;
+    candidate_config.auto_unwind_enabled = false;
+    for (const KinematicYawCandidate& candidate : candidates) {
+      const J6StepDecision decision = SelectJ6Step(
+          candidate_config, config_.transfer_motion, start_joints, true, 0.0,
+          false, {candidate});
+      if (decision.code != J6DecisionCode::kUseCandidate) {
+        expansion->rejection_reasons.push_back(decision.reason);
+        continue;
       }
 
-      const KinematicYawCandidate& selected =
-          candidates[decision.selected_candidate_position];
-      const std::vector<Joint6> rebased_path =
-          RebaseJ6Path(selected, predicted_joints);
-      if (rebased_path.empty()) {
-        ROS_ERROR_STREAM("J6 preflight selected an empty path at step "
-                         << DisplayStepIndex(command.step_index));
-        return false;
+      const std::vector<Joint6> rebased =
+          RebaseJ6Path(candidate, start_joints);
+      if (rebased.empty()) {
+        expansion->rejection_reasons.push_back(
+            "candidate produced an empty rebased path");
+        continue;
       }
-      selected_path.insert(selected_path.end(), rebased_path.begin(),
-                           rebased_path.end());
-      predicted_joints = rebased_path.back();
-      const RobotCommand concrete = ResolveCandidateCommand(
-          command, selected, predicted_pose, unwind_before);
+      std::vector<Joint6> checked_path = prefix_path;
+      checked_path.insert(checked_path.end(), rebased.begin(), rebased.end());
+      if (!CheckSelectedPath(
+              checked_path,
+              "step " +
+                  std::to_string(DisplayStepIndex(source.step_index)) +
+                  " global candidate")) {
+        expansion->rejection_reasons.push_back(
+            "controller rejected the candidate path");
+        continue;
+      }
+
+      RobotCommand concrete = ResolveCandidateCommand(
+          source, candidate, start_pose, unwind_before);
+      RobotStateSnapshot predicted;
+      predicted.available = true;
+      predicted.pose = start_pose;
+      predicted.joints = start_joints;
+      predicted.state = 2;
+      predicted.received_at_sec = ros::WallTime::now().toSec();
+      if (!ConfigureJointTransfer(predicted, &concrete)) {
+        expansion->rejection_reasons.push_back(
+            "high-level joint transfer is required but unavailable");
+        continue;
+      }
+
       const auto waypoints = BuildPickPlaceWaypoints(
           config_.move_service, concrete.pick_mm, concrete.place_mm,
           concrete.pick_yaw_rad, concrete.place_yaw_rad);
-      predicted_pose = waypoints.back();
+      J6RunTransition transition;
+      transition.command = concrete;
+      transition.final_pose = waypoints.back();
+      transition.final_joints = rebased.back();
+      transition.checked_path = std::move(checked_path);
+      transition.unwind_before = unwind_before;
+      transition.cartesian_fallback =
+          concrete.transfer_mode == "cartesian_fallback";
+      transition.semantic_index = candidate.semantic_index;
 
-      PlannedJ6Step planned;
-      planned.step_index = command.step_index;
-      planned.unwind_before = unwind_before;
-      planned.selected_index = selected.semantic_index;
-      planned.predicted_final_j6_rad = predicted_joints[5];
-      locally_planned.push_back(planned);
-      all_candidates.push_back(std::move(candidates));
-      ROS_INFO_STREAM("J6 preflight selected step="
-                      << DisplayStepIndex(command.step_index)
-                      << ", candidate=" << selected.semantic_index
-                      << ", unwind="
-                      << (unwind_before ? "true" : "false")
-                      << ", final_j6_deg="
-                      << predicted_joints[5] * kRadToDeg);
+      const double center =
+          DegreesToRadians(config_.j6_control.center_deg);
+      Joint6 previous = cost_start_joints;
+      transition.maximum_absolute_j6_rad =
+          std::abs(previous[5] - center);
+      for (const Joint6& point : transition.checked_path) {
+        transition.maximum_absolute_j6_rad = std::max(
+            transition.maximum_absolute_j6_rad,
+            std::abs(point[5] - center));
+        for (std::size_t joint = 0; joint < point.size(); ++joint) {
+          const double travel = std::abs(point[joint] - previous[joint]);
+          transition.joint_travel_rad += travel;
+          if (joint == 5) {
+            transition.j6_travel_rad += travel;
+          }
+        }
+        previous = point;
+      }
+      expansion->transitions.push_back(std::move(transition));
+    }
+  }
+
+  J6RunExpansion ExpandRunStep(
+      const std::vector<RobotCommand>& commands, std::size_t command_index,
+      const J6RunSearchState& state) const {
+    J6RunExpansion expansion;
+    if (command_index >= commands.size()) {
+      expansion.rejection_reasons.push_back("command index is out of range");
+      return expansion;
+    }
+    const RobotCommand& source = commands[command_index];
+    AppendTransitionsFromState(source, state.pose, state.joints, state.joints,
+                               false, {}, &expansion);
+
+    if (!config_.j6_control.continuity_enabled ||
+        !config_.j6_control.auto_unwind_enabled) {
+      return expansion;
+    }
+    const double distance_from_center = std::abs(
+        state.joints[5] - DegreesToRadians(config_.j6_control.center_deg));
+    const double proactive_threshold = DegreesToRadians(
+        config_.j6_control.planning_limit_deg -
+        config_.j6_control.prediction_margin_deg);
+    const bool every_direct_transition_fell_back =
+        !expansion.transitions.empty() &&
+        std::all_of(expansion.transitions.begin(), expansion.transitions.end(),
+                    [](const J6RunTransition& transition) {
+                      return transition.cartesian_fallback;
+                    });
+    if (!expansion.transitions.empty() &&
+        distance_from_center < proactive_threshold &&
+        !every_direct_transition_fell_back) {
+      return expansion;
+    }
+    if (state.pose[2] + config_.move_service.wait_position_tolerance_mm <
+        config_.move_service.up_height_mm) {
+      expansion.rejection_reasons.push_back(
+          "predicted unwind state is below safe height");
+      return expansion;
     }
 
-    const J6RunPlan replay = PlanJ6Run(
-        config_.j6_control, config_.transfer_motion, state.joints, true,
-        std::max(0.0, ros::WallTime::now().toSec() -
-                          state.received_at_sec),
-        all_candidates);
-    if (!replay.ok || replay.steps.size() != locally_planned.size()) {
-      ROS_ERROR_STREAM("deterministic J6 preflight replay failed: "
-                       << replay.reason);
-      return false;
+    Joint6 unwind_joints = state.joints;
+    unwind_joints[5] =
+        DegreesToRadians(config_.j6_control.unwind_target_deg);
+    KinematicYawCandidate unwind_candidate;
+    unwind_candidate.sampled_joints = {unwind_joints};
+    J6ControlConfig unwind_config = config_.j6_control;
+    unwind_config.auto_unwind_enabled = false;
+    const J6StepDecision unwind_check = SelectJ6Step(
+        unwind_config, config_.transfer_motion, state.joints, true, 0.0,
+        false, {unwind_candidate});
+    if (unwind_check.code != J6DecisionCode::kUseCandidate) {
+      expansion.rejection_reasons.push_back(
+          "predicted unwind is unsafe: " + unwind_check.reason);
+      return expansion;
     }
-    for (std::size_t index = 0; index < replay.steps.size(); ++index) {
-      if (replay.steps[index].selected_index !=
-              locally_planned[index].selected_index ||
-          replay.steps[index].unwind_before !=
-              locally_planned[index].unwind_before) {
-        ROS_ERROR_STREAM("deterministic J6 replay changed step "
-                         << DisplayStepIndex(commands[index].step_index));
-        return false;
+
+    const FkResult unwind_pose = planning_client_->SolveJoints(unwind_joints);
+    if (!unwind_pose.ok) {
+      expansion.rejection_reasons.push_back(
+          "predicted unwind FK failed: " + unwind_pose.message);
+      return expansion;
+    }
+    AppendTransitionsFromState(source, unwind_pose.pose, unwind_joints,
+                               state.joints, true, {unwind_joints},
+                               &expansion);
+    return expansion;
+  }
+
+  FrozenJ6RunPlan PreflightRun(
+      const std::vector<RobotCommand>& commands) const {
+    FrozenJ6RunPlan failure;
+    if (commands.empty()) {
+      failure.reason = "J6 preflight received no commands";
+      return failure;
+    }
+    const RobotStateSnapshot state = ReadState();
+    std::string error;
+    if (!ValidatePlanningState(state, &error)) {
+      failure.reason = "live state rejected: " + error;
+      return failure;
+    }
+
+    const auto expand = [this, &commands](
+                            std::size_t command_index,
+                            const J6RunSearchState& predicted) {
+      return ExpandRunStep(commands, command_index, predicted);
+    };
+    const auto progress = [this](std::size_t completed,
+                                 std::size_t total,
+                                 std::size_t expanded) {
+      std::ostringstream message;
+      message << "整轮预检中 " << completed << "/" << total
+              << "，已展开 " << expanded << " 个状态";
+      PublishPreflightStatus("preflight", static_cast<int>(completed - 1),
+                             message.str());
+    };
+    FrozenJ6RunPlan plan = SearchJ6Run(
+        state.pose, state.joints, commands.size(), kJ6RunBeamWidth, expand,
+        progress);
+    if (plan.ok) {
+      for (const J6RunTransition& step : plan.steps) {
+        ROS_INFO_STREAM(
+            "global J6 preflight selected step="
+            << DisplayStepIndex(step.command.step_index)
+            << ", candidate=" << step.semantic_index
+            << ", unwind=" << (step.unwind_before ? "true" : "false")
+            << ", transfer_mode=" << step.command.transfer_mode
+            << ", final_j6_deg=" << step.final_joints[5] * kRadToDeg);
       }
     }
-    if (selected_path.empty()) {
-      ROS_ERROR("J6 preflight produced an empty joint path");
-      return false;
-    }
-    return CheckSelectedPath(selected_path, "full-run J6 preflight");
+    return plan;
+  }
+
+  void PublishPreflightSuccess(const FrozenJ6RunPlan& plan) const {
+    std::ostringstream message;
+    message << "整轮预检通过：" << plan.final_state.unwind_count
+            << " 次解缠，"
+            << plan.final_state.cartesian_fallback_count
+            << " 次笛卡尔回退，最大 J6="
+            << plan.final_state.maximum_absolute_j6_rad * kRadToDeg
+            << "°，展开 " << plan.expanded_states << " 个状态";
+    const int last_step = plan.steps.empty()
+                              ? 0
+                              : plan.steps.back().command.step_index;
+    PublishPreflightStatus("preflight_complete", last_step, message.str());
+  }
+
+  void PublishPreflightFailure(const FrozenJ6RunPlan& plan,
+                               std::size_t command_count) const {
+    const std::size_t one_based_step =
+        command_count == 0
+            ? 0
+            : std::min(plan.deepest_step + 1, command_count);
+    std::ostringstream message;
+    message << "整轮预检失败：第 " << one_based_step << " 步，"
+            << plan.reason;
+    const int step_index = one_based_step == 0
+                               ? 0
+                               : static_cast<int>(one_based_step - 1);
+    PublishPreflightStatus("preflight_failed", step_index, message.str(),
+                           "J6_PREFLIGHT_FAILED");
   }
 
   bool ExecuteUnwind(const RobotCommand& command) {
@@ -895,78 +1037,53 @@ class PlannerNode {
     return true;
   }
 
-  bool PrepareStepFromLiveFeedback(const RobotCommand& source,
-                                   RobotCommand* prepared) {
+  bool ExecuteFrozenStep(const J6RunTransition& step) {
     RobotStateSnapshot state = ReadState();
     std::string error;
     if (!ValidatePlanningState(state, &error)) {
-      ROS_ERROR_STREAM("step " << DisplayStepIndex(source.step_index)
+      ROS_ERROR_STREAM("step " << DisplayStepIndex(step.command.step_index)
                        << " rejected before suction: " << error);
       return false;
     }
 
-    std::vector<KinematicYawCandidate> candidates;
-    if (!BuildKinematicCandidates(source, state.pose, state.joints,
-                                  &candidates, &error)) {
-      ROS_ERROR_STREAM("step " << DisplayStepIndex(source.step_index)
-                       << " live IK failed: " << error);
-      return false;
+    if (step.unwind_before) {
+      if (!config_.j6_control.continuity_enabled ||
+          !config_.j6_control.auto_unwind_enabled ||
+          !ExecuteUnwind(step.command)) {
+        return false;
+      }
+      state = ReadState();
+      if (!ValidatePlanningState(state, &error)) {
+        ROS_ERROR_STREAM("step "
+                         << DisplayStepIndex(step.command.step_index)
+                         << " rejected after unwind: " << error);
+        return false;
+      }
     }
-    J6StepDecision decision = SelectJ6Step(
+
+    KinematicYawCandidate frozen_path;
+    frozen_path.semantic_index = step.semantic_index;
+    frozen_path.sampled_joints = step.checked_path;
+    const J6StepDecision live_check = ValidateFrozenJ6Path(
         config_.j6_control, config_.transfer_motion, state.joints, true,
         std::max(0.0, ros::WallTime::now().toSec() -
                           state.received_at_sec),
-        false, candidates);
-    bool unwind_performed = false;
-    if (decision.code == J6DecisionCode::kUnwindThenReplan) {
-      if (!config_.j6_control.auto_unwind_enabled ||
-          !ExecuteUnwind(source)) {
-        return false;
-      }
-      unwind_performed = true;
-      state = ReadState();
-      if (!ValidatePlanningState(state, &error) ||
-          !BuildKinematicCandidates(source, state.pose, state.joints,
-                                    &candidates, &error)) {
-        ROS_ERROR_STREAM("step " << DisplayStepIndex(source.step_index)
-                         << " failed to replan after unwind: " << error);
-        return false;
-      }
-      decision = SelectJ6Step(
-          config_.j6_control, config_.transfer_motion, state.joints, true,
-          0.0, false, candidates);
-    }
-    if (decision.code != J6DecisionCode::kUseCandidate ||
-        decision.selected_candidate_position >= candidates.size()) {
-      ROS_ERROR_STREAM("step " << DisplayStepIndex(source.step_index)
-                       << " rejected before suction: " << decision.reason);
+        frozen_path);
+    if (live_check.code != J6DecisionCode::kUseCandidate) {
+      ROS_ERROR_STREAM("step "
+                       << DisplayStepIndex(step.command.step_index)
+                       << " frozen path rejected from live feedback: "
+                       << live_check.reason);
       return false;
     }
-
-    const KinematicYawCandidate& selected =
-        candidates[decision.selected_candidate_position];
-    const std::vector<Joint6> rebased_path =
-        RebaseJ6Path(selected, state.joints);
-    if (!CheckSelectedPath(rebased_path,
-                           "step " + std::to_string(
-                               DisplayStepIndex(source.step_index)) +
-                               " live path check")) {
+    if (!CheckSelectedPath(
+            step.checked_path,
+            "step " +
+                std::to_string(DisplayStepIndex(step.command.step_index)) +
+                " frozen path check")) {
       return false;
     }
-    *prepared = ResolveCandidateCommand(source, selected, state.pose,
-                                        unwind_performed);
-    if (!ConfigureJointTransfer(state, prepared)) {
-      return false;
-    }
-    ROS_INFO_STREAM("live J6 selection: step="
-                    << DisplayStepIndex(source.step_index)
-                    << ", candidate=" << selected.semantic_index
-                    << ", equivalent_deg="
-                    << prepared->place_yaw_equivalence_delta_rad * kRadToDeg
-                    << ", unwind="
-                    << (unwind_performed ? "true" : "false")
-                    << ", transfer_mode=" << prepared->transfer_mode);
-    return true;
+    return CallMoveOnce(step.command);
   }
 
   // The callback is intentionally strict:
@@ -1086,6 +1203,10 @@ class PlannerNode {
       return;
     }
 
+    if (!preflight_attempt_latch_.TryBegin()) {
+      return;
+    }
+
     if (config_.execution.go_home_after_analysis && !CallGoHome("after analysis")) {
       return;
     }
@@ -1095,22 +1216,24 @@ class PlannerNode {
       return;
     }
 
-    if (!PreflightRun(result.commands)) {
-      ROS_ERROR("execution blocked by full-run J6 preflight");
+    const FrozenJ6RunPlan frozen = PreflightRun(result.commands);
+    if (!frozen.ok) {
+      PublishPreflightFailure(frozen, result.commands.size());
+      ROS_ERROR_STREAM("execution blocked by full-run J6 preflight: "
+                       << frozen.reason);
       return;
     }
+    PublishPreflightSuccess(frozen);
 
     StartTimingReport(advanced_stage, result);
-    for (const RobotCommand& source_command : result.commands) {
-      RobotCommand prepared_command;
-      if (!PrepareStepFromLiveFeedback(source_command, &prepared_command) ||
-          !CallMoveOnce(prepared_command)) {
+    for (const J6RunTransition& step : frozen.steps) {
+      if (!ExecuteFrozenStep(step)) {
         FinishTimingReport(false,
                            "step_" + std::to_string(DisplayStepIndex(
-                                         source_command.step_index)) +
+                                         step.command.step_index)) +
                                "_failed");
         ROS_ERROR_STREAM("execution failed at step "
-                         << DisplayStepIndex(source_command.step_index));
+                         << DisplayStepIndex(step.command.step_index));
         return;
       }
     }
@@ -1144,6 +1267,7 @@ class PlannerNode {
       return;
     }
     ResetVisionConfirmation();
+    preflight_attempt_latch_.Reset();
     stage_ = PlannerStage::kAdvancedWaitVision;
     run_completed_ = false;
     ROS_WARN("advanced task armed; wait for the confirmation window, then close it or press SPACE/ENTER/q to execute");
@@ -1662,8 +1786,8 @@ class PlannerNode {
     planning_status.planned_unwind = command.unwind_performed_before;
     planning_status.transfer_mode = command.transfer_mode;
     planning_status.message = command.unwind_performed_before
-                                  ? "step replanned after J6 unwind"
-                                  : "step prepared from live feedback";
+                                  ? "executing frozen step after planned J6 unwind"
+                                  : "executing frozen full-run plan";
     planning_status_pub_.publish(planning_status);
 
     ROS_INFO_STREAM("executing step=" << DisplayStepIndex(command.step_index)
@@ -1888,6 +2012,7 @@ class PlannerNode {
   int advanced_expected_total_ = 0;
   std::vector<PieceColor> advanced_color_order_;
   std::atomic_bool running_{false};
+  PreflightAttemptLatch preflight_attempt_latch_;
   bool run_completed_ = false;
   bool vision_window_created_ = false;
   bool vision_window_closed_ = false;

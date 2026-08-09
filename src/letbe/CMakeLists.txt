@@ -432,6 +432,12 @@ if(CATKIN_ENABLE_TESTING)
     target_link_libraries(test_j6_run_search letbe_core)
   endif()
 
+  catkin_add_gtest(test_preflight_attempt_latch
+                   test/test_preflight_attempt_latch.cpp)
+  if(TARGET test_preflight_attempt_latch)
+    target_link_libraries(test_preflight_attempt_latch letbe_core)
+  endif()
+
   catkin_add_gtest(test_wrist_branch_continuity
                    test/test_wrist_branch_continuity.cpp)
   if(TARGET test_wrist_branch_continuity)

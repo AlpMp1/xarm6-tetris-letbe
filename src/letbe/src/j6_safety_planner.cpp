@@ -306,6 +306,49 @@ J6StepDecision SelectJ6Step(
   return failure;
 }
 
+J6StepDecision ValidateFrozenJ6Path(
+    const J6ControlConfig& j6_config,
+    const TransferMotionConfig& transfer_config,
+    const Joint6& current_joints, bool feedback_available,
+    double feedback_age_sec, const KinematicYawCandidate& frozen_path) {
+  J6StepDecision failure;
+  if (!ConfigIsFinite(j6_config, transfer_config) ||
+      !AllFinite(current_joints) || !std::isfinite(feedback_age_sec) ||
+      feedback_age_sec < 0.0) {
+    failure.code = J6DecisionCode::kUnsafeFeedback;
+    failure.reason = "J6 planner input or configuration is invalid";
+    return failure;
+  }
+  if (j6_config.safety_enabled &&
+      (!feedback_available ||
+       feedback_age_sec > j6_config.feedback_timeout_sec)) {
+    failure.code = J6DecisionCode::kUnsafeFeedback;
+    failure.reason = feedback_available ? "J6 feedback is stale"
+                                        : "J6 feedback is missing";
+    return failure;
+  }
+
+  const double center = DegToRad(j6_config.center_deg);
+  const double hard_limit = DegToRad(j6_config.hard_limit_deg);
+  if (std::abs(current_joints[5] - center) >= hard_limit) {
+    failure.code = J6DecisionCode::kHardLimit;
+    failure.reason = "current J6 is at or beyond the hard limit";
+    return failure;
+  }
+
+  const CandidateEvaluation evaluation = EvaluateCandidate(
+      j6_config, transfer_config, current_joints, frozen_path, 0);
+  if (evaluation.safe) {
+    return Use(evaluation);
+  }
+  failure.code = evaluation.hard_limit ? J6DecisionCode::kHardLimit
+                                       : J6DecisionCode::kNoSafeCandidate;
+  failure.reason = evaluation.reason.empty()
+                       ? "frozen path is unsafe from current feedback"
+                       : evaluation.reason;
+  return failure;
+}
+
 J6RunPlan PlanJ6Run(
     const J6ControlConfig& j6_config,
     const TransferMotionConfig& transfer_config,
