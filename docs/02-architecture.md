@@ -90,7 +90,8 @@ calibration_ui_node
 1. 页面启动设备并确认状态；正式启动按钮写入经校验的运行配置。
 2. `planner_node` 到拍照姿态，等待用户确认 annotated 画面。
 3. 视觉输出每个实物块的类型、方向、顶面抓点和像素 yaw，同时识别托盘 140 个网格点。
-4. 标定模型把抓点像素变成机械臂 XY/Z，把策略棋盘点变成放置 XY/Z。
+4. 标定模型把像素变成机械臂平面坐标；视觉托盘模式把棋盘点先映射到像素，静态模式
+   则直接使用棋盘到机器人变换。两种模式再分别计算抓取/放置 Z。
 5. 策略生成目标序列，assignment 只在同色剩余实物块之间选择，不改策略放置次序。
 6. 全轮 J6 规划通过 IK、分支连续性和硬边界检查选定每一步语义等价角；计划随后冻结。
 7. `move_service_node` 按冻结计划执行，每段仍检查真实反馈和 J6 硬边界。
@@ -105,7 +106,7 @@ calibration_ui_node
 | --- | --- |
 | `src/letbe/src/vision.cpp`、`target.cpp` | 图像预处理、轮廓分类、内码与抓点 |
 | `src/letbe/src/top_face_refiner.cpp` | HSV 顶面候选与质量门槛 |
-| `src/letbe/src/calibration.cpp` | XY/Z 坐标模型 |
+| `src/letbe/src/runtime_config.cpp`、`vision_pipeline.cpp` | XY/Z 模型读取与坐标解析 |
 | `src/letbe/src/strategy.cpp` | 必选和进阶放置策略 |
 | `src/letbe/src/path_optimizer.cpp` | 同色实物块分配与路径代价 |
 | `src/letbe/src/j6_planner.cpp` | 等价角、全轮搜索和解缠决策 |
