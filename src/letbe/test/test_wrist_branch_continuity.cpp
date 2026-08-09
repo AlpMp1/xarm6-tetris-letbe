@@ -1,0 +1,167 @@
+#include <gtest/gtest.h>
+
+#include <cmath>
+#include <limits>
+#include <string>
+
+#include "letbe/wrist_branch_continuity.h"
+
+namespace {
+
+constexpr double kPi = 3.14159265358979323846;
+
+double Deg(double value) { return value * kPi / 180.0; }
+
+letbe::Joint6 CapturedPrevious() {
+  return {Deg(39.86), Deg(9.10), Deg(-25.10),
+          Deg(0.85), Deg(16.02), Deg(91.88)};
+}
+
+letbe::Joint6 CapturedRawFlip() {
+  return {Deg(40.09), Deg(30.69), Deg(-58.62),
+          Deg(-178.99), Deg(-27.90), Deg(-88.64)};
+}
+
+letbe::Pose6 CapturedTarget() {
+  return {263.520, 217.880, 122.548, 3.140, 0.0, -0.920};
+}
+
+TEST(WristBranchContinuityTest,
+     RepairsCapturedJ4J6WristFlipAfterFkProof) {
+  const letbe::Joint6 previous = CapturedPrevious();
+  const letbe::Joint6 raw = CapturedRawFlip();
+  const letbe::Pose6 target = CapturedTarget();
+  int fk_calls = 0;
+
+  const auto result = letbe::ResolveContinuousWristBranch(
+      previous, raw, target, Deg(120.0),
+      [&](const letbe::Joint6& joints) {
+        ++fk_calls;
+        EXPECT_NEAR(Deg(1.01), joints[3], Deg(0.02));
+        EXPECT_NEAR(Deg(27.90), joints[4], Deg(0.02));
+        EXPECT_NEAR(Deg(91.36), joints[5], Deg(0.02));
+        return letbe::ForwardPoseCheck{true, target,
+                                       "controller FK matched"};
+      });
+
+  EXPECT_TRUE(result.ok) << result.reason;
+  EXPECT_TRUE(result.repaired);
+  EXPECT_EQ(1, fk_calls);
+  EXPECT_NEAR(Deg(1.01), result.joints[3], Deg(0.02));
+  EXPECT_NEAR(Deg(91.36), result.joints[5], Deg(0.02));
+}
+
+TEST(WristBranchContinuityTest, KeepsNormalBranchWithoutCallingFk) {
+  const letbe::Joint6 previous{};
+  const letbe::Joint6 raw{Deg(1), Deg(2), Deg(3),
+                          Deg(5), Deg(4), Deg(6)};
+  int fk_calls = 0;
+
+  const auto result = letbe::ResolveContinuousWristBranch(
+      previous, raw, letbe::Pose6{}, Deg(120.0),
+      [&](const letbe::Joint6&) {
+        ++fk_calls;
+        return letbe::ForwardPoseCheck{};
+      });
+
+  EXPECT_TRUE(result.ok) << result.reason;
+  EXPECT_FALSE(result.repaired);
+  EXPECT_EQ(raw, result.joints);
+  EXPECT_EQ(0, fk_calls);
+}
+
+TEST(WristBranchContinuityTest, RejectsNonWristJointJumpWithoutCallingFk) {
+  letbe::Joint6 raw{};
+  raw[1] = Deg(121.0);
+  raw[3] = Deg(5.0);
+  int fk_calls = 0;
+
+  const auto result = letbe::ResolveContinuousWristBranch(
+      letbe::Joint6{}, raw, letbe::Pose6{}, Deg(120.0),
+      [&](const letbe::Joint6&) {
+        ++fk_calls;
+        return letbe::ForwardPoseCheck{};
+      });
+
+  EXPECT_FALSE(result.ok);
+  EXPECT_NE(std::string::npos, result.reason.find("J2"));
+  EXPECT_EQ(0, fk_calls);
+}
+
+TEST(WristBranchContinuityTest, RejectsWristRepairWhenFkFails) {
+  const auto result = letbe::ResolveContinuousWristBranch(
+      CapturedPrevious(), CapturedRawFlip(), CapturedTarget(), Deg(120.0),
+      [](const letbe::Joint6&) {
+        return letbe::ForwardPoseCheck{false, letbe::Pose6{},
+                                       "FK transport failure"};
+      });
+
+  EXPECT_FALSE(result.ok);
+  EXPECT_NE(std::string::npos, result.reason.find("FK transport failure"));
+}
+
+TEST(WristBranchContinuityTest, RejectsWristRepairBeyondPositionTolerance) {
+  letbe::Pose6 wrong = CapturedTarget();
+  wrong[0] += 0.51;
+  const auto result = letbe::ResolveContinuousWristBranch(
+      CapturedPrevious(), CapturedRawFlip(), CapturedTarget(), Deg(120.0),
+      [wrong](const letbe::Joint6&) {
+        return letbe::ForwardPoseCheck{true, wrong, "FK solved"};
+      });
+
+  EXPECT_FALSE(result.ok);
+  EXPECT_GT(result.max_position_error_mm, 0.5);
+}
+
+TEST(WristBranchContinuityTest,
+     RejectsWristRepairBeyondWrappedOrientationTolerance) {
+  letbe::Pose6 wrong = CapturedTarget();
+  wrong[5] += Deg(0.51);
+  const auto result = letbe::ResolveContinuousWristBranch(
+      CapturedPrevious(), CapturedRawFlip(), CapturedTarget(), Deg(120.0),
+      [wrong](const letbe::Joint6&) {
+        return letbe::ForwardPoseCheck{true, wrong, "FK solved"};
+      });
+
+  EXPECT_FALSE(result.ok);
+  EXPECT_GT(result.max_orientation_error_rad, Deg(0.5));
+}
+
+TEST(WristBranchContinuityTest, RejectsRepairWhoseJ2StillJumps) {
+  letbe::Joint6 raw = CapturedRawFlip();
+  raw[1] = CapturedPrevious()[1] + Deg(121.0);
+  int fk_calls = 0;
+  const auto result = letbe::ResolveContinuousWristBranch(
+      CapturedPrevious(), raw, CapturedTarget(), Deg(120.0),
+      [&](const letbe::Joint6&) {
+        ++fk_calls;
+        return letbe::ForwardPoseCheck{true, CapturedTarget(), "FK solved"};
+      });
+
+  EXPECT_FALSE(result.ok);
+  EXPECT_NE(std::string::npos, result.reason.find("J2"));
+  EXPECT_EQ(0, fk_calls);
+}
+
+TEST(WristBranchContinuityTest, RejectsNonFiniteInputBeforeCallingFk) {
+  letbe::Joint6 raw = CapturedRawFlip();
+  raw[5] = std::numeric_limits<double>::quiet_NaN();
+  int fk_calls = 0;
+  const auto result = letbe::ResolveContinuousWristBranch(
+      CapturedPrevious(), raw, CapturedTarget(), Deg(120.0),
+      [&](const letbe::Joint6&) {
+        ++fk_calls;
+        return letbe::ForwardPoseCheck{};
+      });
+
+  EXPECT_FALSE(result.ok);
+  EXPECT_NE(std::string::npos, result.reason.find("finite"));
+  EXPECT_EQ(0, fk_calls);
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  testing::InitGoogleTest(&argc, argv);
+  return RUN_ALL_TESTS();
+}

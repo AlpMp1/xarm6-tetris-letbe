@@ -61,6 +61,7 @@ add_library(letbe_core
   src/tray_grid_mvp.cpp
   src/vision_pipeline.cpp
   src/vision_report_io.cpp
+  src/wrist_branch_continuity.cpp
   src/xarm_planning_client.cpp
   src/yaw_candidates.cpp
 )
@@ -413,6 +414,12 @@ if(CATKIN_ENABLE_TESTING)
                    test/test_j6_safety_planner.cpp)
   if(TARGET test_j6_safety_planner)
     target_link_libraries(test_j6_safety_planner letbe_core)
+  endif()
+
+  catkin_add_gtest(test_wrist_branch_continuity
+                   test/test_wrist_branch_continuity.cpp)
+  if(TARGET test_wrist_branch_continuity)
+    target_link_libraries(test_wrist_branch_continuity letbe_core)
   endif()
 
   catkin_add_gtest(test_runtime_status_json
