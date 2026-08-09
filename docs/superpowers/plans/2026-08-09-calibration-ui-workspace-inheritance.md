@@ -156,7 +156,7 @@ Run:
 source /opt/ros/noetic/setup.bash
 catkin_make -DCATKIN_ENABLE_TESTING=ON --pkg letbe
 catkin_make run_tests_letbe_gtest_test_calibration_ui_workspace_inheritance
-catkin_test_results build/letbe/test_results/letbe
+catkin_test_results build/test_results/letbe
 ```
 
 Expected: the new suite reports 2 tests and 0 failures.
@@ -183,7 +183,7 @@ git commit -m "fix: inherit frontend ROS workspace"
 source /opt/ros/noetic/setup.bash
 catkin_make -DCATKIN_ENABLE_TESTING=ON
 catkin_make run_tests_letbe
-catkin_test_results build/letbe/test_results/letbe
+catkin_test_results build/test_results/letbe
 ```
 
 Expected: zero failures.
