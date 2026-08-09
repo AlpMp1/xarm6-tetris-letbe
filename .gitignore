@@ -11,8 +11,9 @@
 /比赛代码7.19.ipynb
 /机械臂代码流程.docx
 /xarm6版本.png
-/docs/superpowers/plans/2026-07-23-xarm6-tetris-from-zero-implementation-plan.md
-/docs/superpowers/specs/2026-07-23-xarm6-tetris-minimal-rewrite-design.md
+/docs/superpowers/
+/src/docs/superpowers/
+/docs/verification/
 
 **/__pycache__/
 **/.pytest_cache/
