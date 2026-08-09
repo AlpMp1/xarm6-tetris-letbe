@@ -2,9 +2,11 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Repair controller IK wrist-branch flips with a controller-FK-verified equivalent solution so the 34-step J6 preflight no longer falsely blocks while all existing joint and J6 safety gates remain fail-closed.
+**Goal:** Repair controller IK branch flips with a controller-FK-verified, bounded IK retry so the 34-step J6 preflight no longer falsely blocks while all existing joint and J6 safety gates remain fail-closed.
 
-**Architecture:** Add a read-only `SolveFK` service to the public xArm fork, wrap it strictly in `XarmPlanningClient`, and add a ROS-free wrist-continuity resolver that only attempts the spherical-wrist equivalent when raw J4 jumps beyond the existing threshold. The planner uses the repaired solution only after controller FK proves pose equivalence; the existing J6 corridor and atomic controller path check remain the final gates.
+**Architecture:** Add a read-only `SolveFK` service to the public xArm fork, wrap it strictly in `XarmPlanningClient`, and add a ROS-free continuity resolver that performs up to ten total controller IK attempts only after the first result jumps. It never rewrites individual joints. A retried complete solution is used only after controller FK proves pose equivalence; the existing J6 corridor and atomic controller path check remain the final gates.
+
+> **Live-validation correction:** The original candidate formula (`J4+π`, `J5=-J5`, `J6+π`) below was invalidated by controller FK on 2026-08-09: it shifted X by about 116.8 mm. Any older formula-oriented steps in this historical plan are superseded by bounded controller IK retry. The final implementation and verification document are authoritative.
 
 **Tech Stack:** ROS1 Noetic, catkin, C++17 in `letbe`, C++11-compatible xArm driver code, xArm C++ SDK, GoogleTest, Git submodules, GitHub CLI.
 
@@ -14,7 +16,7 @@
 - Preserve the user's unstaged `src/letbe/config/app.yaml` change; never stage, rewrite, restore, or format that file in this repair.
 - Do not lower or bypass `transfer_motion.max_joint_jump_deg=120`, `j6_control.planning_limit_deg=150`, `hard_limit_deg=180`, or `prediction_margin_deg=20`.
 - `transfer_motion.enabled=false` remains the public default.
-- The wrist-flip formula is only a candidate. It is accepted only when controller FK matches every XYZ axis within `0.5 mm` and every wrapped orientation axis within `0.5°`.
+- Never synthesize a joint solution with a wrist-flip formula. A controller-returned retry is accepted only when controller FK matches every XYZ axis within `0.5 mm` and every wrapped orientation axis within `0.5°`.
 - FK failure, malformed data, non-wrist branch jumps, FK mismatch, J6 violation, or controller path rejection must block execution.
 - Automated and live diagnostic verification may call IK, FK, topics and parameters, but must not call any motion or suction service.
 - Commit the xArm fork first and push it before recording the new root submodule pointer.
@@ -420,13 +422,14 @@ exact reason; do not clear errors or move the robot.
 
 - [ ] **Step 2: Replay captured samples with IK/FK only**
 
-Run an inline diagnostic process that calls SolveIK for samples 40,41,42,44, applies the same
-wrist transform only when raw J4 exceeds120°, calls SolveFK for transformed joints, and prints
-raw/corrected J4–J6 plus maximum FK errors. It must not import or call Move, SetAxis, SetInt16,
+Run an inline diagnostic process that calls SolveIK until it captures the logged bad branch,
+then performs at most nine additional IK calls and calls SolveFK for the first complete solution
+whose J1–J5 deltas are within120°. Print initial/retried joints plus maximum FK errors. It must
+not import or call Move, SetAxis, SetInt16,
 VacuumGripperCtrl, or digital-output services.
 
-Expected for samples41 and44: corrected J4 near `1°`, J6 near `91°`, FK errors within
-`0.5 mm/0.5°`, and no J1–J5 delta over120°.
+Expected: selected J4 near `1°`, J6 near `92°`, FK errors within `0.5 mm/0.5°`, no J1–J5
+delta over120°, and selection within10 total attempts.
 
 - [ ] **Step 3: Record no-motion evidence**
 

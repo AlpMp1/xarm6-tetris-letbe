@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <functional>
 #include <string>
 
@@ -13,6 +14,13 @@ struct ForwardPoseCheck {
   std::string reason;
 };
 
+struct InverseJointCheck {
+  bool ok = false;
+  Joint6 joints{};
+  std::string reason;
+};
+
+using InverseJointSolver = std::function<InverseJointCheck()>;
 using ForwardPoseSolver =
     std::function<ForwardPoseCheck(const Joint6& joints)>;
 
@@ -25,12 +33,15 @@ struct WristBranchResult {
   std::string reason;
 };
 
-// Keeps an IK sample on the previous wrist branch. A J4 flip is repaired only
-// when the controller's own FK proves that the equivalent wrist angles still
-// describe the requested Cartesian pose.
+// Keeps an IK sample near the previous joint branch. If the controller's
+// seedless IK returns another branch, this performs a bounded number of fresh
+// IK queries. It never rewrites individual joint angles algebraically. A
+// retried solution is accepted only after the controller's FK proves it still
+// describes the requested Cartesian pose.
 WristBranchResult ResolveContinuousWristBranch(
     const Joint6& previous_joints, const Joint6& raw_joints,
     const Pose6& target_pose, double max_joint_jump_rad,
+    std::size_t max_ik_attempts, const InverseJointSolver& retry_ik,
     const ForwardPoseSolver& solve_fk);
 
 }  // namespace letbe

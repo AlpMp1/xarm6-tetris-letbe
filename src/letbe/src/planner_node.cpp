@@ -48,6 +48,7 @@ enum class PlannerStage {
 };
 
 constexpr double kRadToDeg = 180.0 / 3.14159265358979323846;
+constexpr std::size_t kMaxIkBranchAttempts = 10;
 
 double SecondsSince(const ros::WallTime& start) {
   return (ros::WallTime::now() - start).toSec();
@@ -497,13 +498,18 @@ class PlannerNode {
     WristBranchResult result = ResolveContinuousWristBranch(
         previous, raw.joints, target,
         DegreesToRadians(config_.transfer_motion.max_joint_jump_deg),
+        kMaxIkBranchAttempts,
+        [this, &target] {
+          const IkResult retry = planning_client_->SolvePose(target);
+          return InverseJointCheck{retry.ok, retry.joints, retry.message};
+        },
         [this](const Joint6& candidate) {
           const FkResult fk = planning_client_->SolveJoints(candidate);
           return ForwardPoseCheck{fk.ok, fk.pose, fk.message};
         });
     if (result.repaired) {
       ROS_INFO_STREAM(
-          "FK-proven wrist branch repair step=" << display_step
+          "FK-proven IK branch retry step=" << display_step
           << " sample=" << sample_index
           << " raw_j4_deg=" << raw.joints[3] * kRadToDeg
           << " selected_j4_deg=" << result.joints[3] * kRadToDeg

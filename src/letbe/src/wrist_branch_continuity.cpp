@@ -33,99 +33,126 @@ std::string JointJumpReason(std::size_t index, double delta_rad,
   return stream.str();
 }
 
+bool IsContinuous(const Joint6& previous, const Joint6& candidate,
+                  double maximum_jump, std::string* reason) {
+  for (std::size_t index = 0; index < 5; ++index) {
+    const double delta = std::abs(candidate[index] - previous[index]);
+    if (delta > maximum_jump) {
+      if (reason != nullptr) {
+        *reason = JointJumpReason(index, delta, maximum_jump);
+      }
+      return false;
+    }
+  }
+  return true;
+}
+
+bool VerifyForwardPose(const Joint6& candidate, const Pose6& target_pose,
+                       const ForwardPoseSolver& solve_fk,
+                       WristBranchResult* result) {
+  if (!solve_fk) {
+    result->reason = "controller FK solver is unavailable";
+    return false;
+  }
+  const ForwardPoseCheck fk = solve_fk(candidate);
+  if (!fk.ok) {
+    result->reason =
+        fk.reason.empty() ? "controller FK failed" : fk.reason;
+    return false;
+  }
+  if (!AllFinite(fk.pose)) {
+    result->reason = "controller FK returned a non-finite pose";
+    return false;
+  }
+
+  for (std::size_t index = 0; index < 3; ++index) {
+    result->max_position_error_mm =
+        std::max(result->max_position_error_mm,
+                 std::abs(fk.pose[index] - target_pose[index]));
+  }
+  for (std::size_t index = 3; index < 6; ++index) {
+    result->max_orientation_error_rad =
+        std::max(result->max_orientation_error_rad,
+                 WrappedDistance(fk.pose[index], target_pose[index]));
+  }
+
+  if (result->max_position_error_mm > kMaxFkPositionErrorMm ||
+      result->max_orientation_error_rad > kMaxFkOrientationErrorRad) {
+    std::ostringstream stream;
+    stream << "controller FK mismatch: position="
+           << result->max_position_error_mm << "mm, orientation="
+           << result->max_orientation_error_rad * 180.0 / kPi << "deg";
+    result->reason = stream.str();
+    return false;
+  }
+  return true;
+}
+
 }  // namespace
 
 WristBranchResult ResolveContinuousWristBranch(
     const Joint6& previous_joints, const Joint6& raw_joints,
     const Pose6& target_pose, double max_joint_jump_rad,
+    std::size_t max_ik_attempts, const InverseJointSolver& retry_ik,
     const ForwardPoseSolver& solve_fk) {
   WristBranchResult result;
   result.joints = raw_joints;
 
   if (!AllFinite(previous_joints) || !AllFinite(raw_joints) ||
       !AllFinite(target_pose) || !std::isfinite(max_joint_jump_rad) ||
-      max_joint_jump_rad <= 0.0) {
-    result.reason = "wrist branch inputs must be finite and jump limit positive";
+      max_joint_jump_rad <= 0.0 || max_ik_attempts == 0) {
+    result.reason =
+        "branch inputs must be finite, jump limit positive, and attempts nonzero";
     return result;
   }
 
-  bool j4_flipped = false;
-  for (std::size_t index = 0; index < 5; ++index) {
-    const double delta = std::abs(raw_joints[index] - previous_joints[index]);
-    if (index == 3 && delta > max_joint_jump_rad) {
-      j4_flipped = true;
-    }
-  }
-
-  if (!j4_flipped) {
-    for (std::size_t index = 0; index < 5; ++index) {
-      const double delta =
-          std::abs(raw_joints[index] - previous_joints[index]);
-      if (delta > max_joint_jump_rad) {
-        result.reason =
-            JointJumpReason(index, delta, max_joint_jump_rad);
-        return result;
-      }
-    }
-    result.joints[5] = UnwrapNear(previous_joints[5], raw_joints[5]);
+  Joint6 candidate = raw_joints;
+  candidate[5] = UnwrapNear(previous_joints[5], raw_joints[5]);
+  std::string last_reason;
+  if (IsContinuous(previous_joints, candidate, max_joint_jump_rad,
+                   &last_reason)) {
+    result.joints = candidate;
     result.ok = true;
     result.reason = "IK branch is continuous";
     return result;
   }
 
-  Joint6 candidate = raw_joints;
-  candidate[3] = UnwrapNear(previous_joints[3], raw_joints[3] + kPi);
-  candidate[4] = -raw_joints[4];
-  candidate[5] = UnwrapNear(previous_joints[5], raw_joints[5] + kPi);
+  if (max_ik_attempts > 1 && !retry_ik) {
+    result.reason = "controller IK retry solver is unavailable";
+    return result;
+  }
 
-  for (std::size_t index = 0; index < 5; ++index) {
-    const double delta =
-        std::abs(candidate[index] - previous_joints[index]);
-    if (delta > max_joint_jump_rad) {
-      result.reason = JointJumpReason(index, delta, max_joint_jump_rad);
+  for (std::size_t attempt = 1; attempt < max_ik_attempts; ++attempt) {
+    const InverseJointCheck retry = retry_ik();
+    if (!retry.ok) {
+      last_reason = retry.reason.empty() ? "controller IK retry failed"
+                                         : retry.reason;
+      continue;
+    }
+    if (!AllFinite(retry.joints)) {
+      last_reason = "controller IK retry returned non-finite joints";
+      continue;
+    }
+    candidate = retry.joints;
+    candidate[5] = UnwrapNear(previous_joints[5], retry.joints[5]);
+    if (!IsContinuous(previous_joints, candidate, max_joint_jump_rad,
+                      &last_reason)) {
+      continue;
+    }
+    if (!VerifyForwardPose(candidate, target_pose, solve_fk, &result)) {
       return result;
     }
-  }
 
-  if (!solve_fk) {
-    result.reason = "controller FK solver is unavailable";
-    return result;
-  }
-  const ForwardPoseCheck fk = solve_fk(candidate);
-  if (!fk.ok) {
-    result.reason = fk.reason.empty() ? "controller FK failed" : fk.reason;
-    return result;
-  }
-  if (!AllFinite(fk.pose)) {
-    result.reason = "controller FK returned a non-finite pose";
+    result.ok = true;
+    result.repaired = true;
+    result.joints = candidate;
+    result.reason = "controller IK retry found an FK-proven continuous branch";
     return result;
   }
 
-  for (std::size_t index = 0; index < 3; ++index) {
-    result.max_position_error_mm =
-        std::max(result.max_position_error_mm,
-                 std::abs(fk.pose[index] - target_pose[index]));
-  }
-  for (std::size_t index = 3; index < 6; ++index) {
-    result.max_orientation_error_rad =
-        std::max(result.max_orientation_error_rad,
-                 WrappedDistance(fk.pose[index], target_pose[index]));
-  }
-
-  if (result.max_position_error_mm > kMaxFkPositionErrorMm ||
-      result.max_orientation_error_rad > kMaxFkOrientationErrorRad) {
-    std::ostringstream stream;
-    stream << "controller FK mismatch: position="
-           << result.max_position_error_mm << "mm, orientation="
-           << result.max_orientation_error_rad * 180.0 / kPi << "deg";
-    result.reason = stream.str();
-    return result;
-  }
-
-  result.ok = true;
-  result.repaired = true;
-  result.joints = candidate;
-  result.reason = "controller FK proved the equivalent wrist branch";
+  std::ostringstream stream;
+  stream << last_reason << " after " << max_ik_attempts << " attempts";
+  result.reason = stream.str();
   return result;
 }
 
