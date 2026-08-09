@@ -166,6 +166,19 @@ function renderRobotSafety() {
   $("transferMode").textContent = state.transfer_mode || "cartesian";
   $("motionError").textContent = state.last_error_code || "none";
 
+  const continuity = $("continuityPlanState");
+  const master = fieldInput("j6_control/continuity_enabled");
+  if (continuity) {
+    if (master && !master.checked) {
+      continuity.textContent = "连续角已关闭（硬限位保护开启）";
+    } else if (["preflight", "preflight_complete", "preflight_failed"]
+        .includes(state.segment)) {
+      continuity.textContent = state.message || state.segment;
+    } else {
+      continuity.textContent = "已开启，等待整轮预检";
+    }
+  }
+
   const panel = $("j6SafetyPanel");
   panel.classList.toggle("error", !!state.hard_limit_reached);
   panel.classList.toggle("warning",
@@ -174,6 +187,23 @@ function renderRobotSafety() {
 
 function fieldInput(path) {
   return document.querySelector(`[data-path="${path}"]`);
+}
+
+function updateContinuityControls() {
+  const master = fieldInput("j6_control/continuity_enabled");
+  const dependentPaths = [
+    "j6_control/auto_unwind_enabled",
+    "j6_control/unwind_target_deg",
+    "j6_control/unwind_speed_deg_s",
+    "j6_control/unwind_acc_deg_s2",
+    "j6_control/unwind_tolerance_deg",
+    "j6_control/unwind_timeout_sec",
+  ];
+  dependentPaths.forEach((path) => {
+    const input = fieldInput(path);
+    if (input) input.disabled = !!master && !master.checked;
+  });
+  renderRobotSafety();
 }
 
 function updateFormalRunAvailability() {
@@ -338,6 +368,11 @@ async function loadRunConfig() {
   renderParams(data);
   const safety = fieldInput("j6_control/safety_enabled");
   if (safety) safety.addEventListener("change", updateFormalRunAvailability);
+  const continuity = fieldInput("j6_control/continuity_enabled");
+  if (continuity) {
+    continuity.addEventListener("change", updateContinuityControls);
+  }
+  updateContinuityControls();
   updateFormalRunAvailability();
   renderColorButtons();
   syncCameraInputs(data.camera_defaults, true);

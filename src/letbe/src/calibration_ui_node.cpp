@@ -2614,7 +2614,7 @@ class CalibrationUiNode {
         {"顶面面积模型", "vision/top_face_refine/line_area_ratio_max", "长条面积比例上限", "必须为有限数且不小于下限。", {}},
         {"J6 安全与连续角", "j6_control/safety_enabled", "J6 安全监控", "正式运行必须开启；实时反馈触及硬限位会停止。", {}},
         {"J6 安全与连续角", "j6_control/auto_unwind_enabled", "吸取前自动解缠", "只允许在未持物且安全高度执行。", {}},
-        {"J6 安全与连续角", "j6_control/continuity_enabled", "连续角候选选择", "选择几何等价角以减少 J6 累积转动。", {}},
+        {"J6 安全与连续角", "j6_control/continuity_enabled", "连续角总开关", "控制等价角选择、整轮连续角规划和吸取前自动解缠；关闭后硬限位保护仍开启。", {}},
         {"J6 安全与连续角", "j6_control/center_deg", "J6 中心角", "规划限位和硬限位均相对此角计算，单位度。", {}},
         {"J6 安全与连续角", "j6_control/planning_limit_deg", "规划限位", "候选路径必须严格位于该范围内，单位度。", {}},
         {"J6 安全与连续角", "j6_control/hard_limit_deg", "硬限位", "实时反馈达到该边界立即失败，必须大于规划限位。", {}},

@@ -438,6 +438,16 @@ if(CATKIN_ENABLE_TESTING)
     target_link_libraries(test_preflight_attempt_latch letbe_core)
   endif()
 
+  catkin_add_gtest(test_calibration_ui_j6_controls
+                   test/test_calibration_ui_j6_controls.cpp)
+  if(TARGET test_calibration_ui_j6_controls)
+    target_link_libraries(test_calibration_ui_j6_controls letbe_core)
+    target_compile_definitions(test_calibration_ui_j6_controls PRIVATE
+      LETBE_UI_NODE_SOURCE_PATH="${CMAKE_CURRENT_SOURCE_DIR}/src/calibration_ui_node.cpp"
+      LETBE_RUN_HTML_PATH="${CMAKE_CURRENT_SOURCE_DIR}/web/calibration_ui/run.html"
+      LETBE_RUN_JS_PATH="${CMAKE_CURRENT_SOURCE_DIR}/web/calibration_ui/run.js")
+  endif()
+
   catkin_add_gtest(test_wrist_branch_continuity
                    test/test_wrist_branch_continuity.cpp)
   if(TARGET test_wrist_branch_continuity)
