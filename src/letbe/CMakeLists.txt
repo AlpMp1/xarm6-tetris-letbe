@@ -384,6 +384,15 @@ if(CATKIN_ENABLE_TESTING)
     )
   endif()
 
+  catkin_add_gtest(test_calibration_ui_workspace_inheritance
+                   test/test_calibration_ui_workspace_inheritance.cpp)
+  if(TARGET test_calibration_ui_workspace_inheritance)
+    target_compile_definitions(test_calibration_ui_workspace_inheritance PRIVATE
+      LETBE_CALIBRATION_UI_SOURCE_PATH="${CMAKE_CURRENT_SOURCE_DIR}/src/calibration_ui_node.cpp"
+      LETBE_CALIBRATION_UI_LAUNCH_PATH="${CMAKE_CURRENT_SOURCE_DIR}/launch/calibration_ui.launch"
+    )
+  endif()
+
   catkin_add_gtest(test_motion_result test/test_motion_result.cpp)
   if(TARGET test_motion_result)
     target_link_libraries(test_motion_result letbe_core)
