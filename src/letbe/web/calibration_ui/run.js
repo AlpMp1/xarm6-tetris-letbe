@@ -83,6 +83,35 @@ function setPill(el, label, running) {
   el.classList.toggle("running", !!running);
 }
 
+function executionApprovalRequired(
+  continuityEnabled, transferEnabled, transferMode) {
+  return !!continuityEnabled
+    || (!!transferEnabled && transferMode === "joint_ik");
+}
+
+function executionApprovalView(manualRequired, runtimeRunning, segment) {
+  if (!manualRequired) {
+    return { enabled: false, label: "当前模式预检后自动执行" };
+  }
+  if (!runtimeRunning) {
+    return { enabled: false, label: "等待任务启动" };
+  }
+  if (segment === "awaiting_execution") {
+    return { enabled: true, label: "开始执行" };
+  }
+  if (segment === "preflight_failed") {
+    return { enabled: false, label: "预检失败，不能执行" };
+  }
+  if (segment === "execution_authorized") {
+    return { enabled: false, label: "已授权，正在复核" };
+  }
+  if (["prepared", "unwind", "transfer", "pick", "place"]
+      .includes(segment)) {
+    return { enabled: false, label: "正在执行" };
+  }
+  return { enabled: false, label: "等待整轮预检" };
+}
+
 function colorLabel(token) {
   const item = runApp.advancedColors.find((entry) => entry.token === token);
   return item ? item.label : token;
@@ -127,6 +156,7 @@ function renderStatus() {
   renderPlacementSource();
   renderRobotSafety();
   updateFormalRunAvailability();
+  updateExecutionApprovalButton();
 }
 
 function renderRobotSafety() {
@@ -204,6 +234,33 @@ function updateContinuityControls() {
     if (input) input.disabled = !!master && !master.checked;
   });
   renderRobotSafety();
+  updateExecutionApprovalButton();
+}
+
+function manualApprovalConfigured() {
+  const continuity = fieldInput("j6_control/continuity_enabled");
+  const transfer = fieldInput("transfer_motion/enabled");
+  const transferMode = fieldInput("transfer_motion/mode");
+  return executionApprovalRequired(
+    continuity && continuity.checked,
+    transfer && transfer.checked,
+    transferMode ? transferMode.value : "cartesian");
+}
+
+function updateExecutionApprovalButton() {
+  const button = $("authorizeExecution");
+  if (!button) return;
+  const runtimeRunning = !!(
+    runApp.runStatus && runApp.runStatus.runtime.running);
+  const state = runApp.status && runApp.status.runtime_state;
+  const view = executionApprovalView(
+    manualApprovalConfigured(), runtimeRunning,
+    state ? state.segment : "");
+  button.disabled = !view.enabled;
+  button.textContent = view.label;
+  $("executionApprovalHint").textContent = view.enabled
+    ? "整轮预检已通过；点击后会再次复核机械臂状态"
+    : view.label;
 }
 
 function updateFormalRunAvailability() {
@@ -218,6 +275,15 @@ function updateFormalRunAvailability() {
       ? "正式运行必须开启 J6 安全监控"
       : runtimeRunning ? "已有运行进程" : "";
   });
+  const robotReady = !!(
+    runApp.status && runApp.status.robot.connection_state === "ready");
+  [$('homeRequired'), $('homeAdvanced')].forEach((button) => {
+    button.disabled = runtimeRunning || !robotReady;
+    button.title = runtimeRunning
+      ? "运行流程活动时不能并发回零"
+      : robotReady ? "调用机械臂 go_home" : "机械臂尚未就绪";
+  });
+  updateExecutionApprovalButton();
 }
 
 function renderPlacementSource() {
@@ -372,6 +438,10 @@ async function loadRunConfig() {
   if (continuity) {
     continuity.addEventListener("change", updateContinuityControls);
   }
+  [fieldInput("transfer_motion/enabled"),
+   fieldInput("transfer_motion/mode")].forEach((input) => {
+    if (input) input.addEventListener("change", updateExecutionApprovalButton);
+  });
   updateContinuityControls();
   updateFormalRunAvailability();
   renderColorButtons();
@@ -695,6 +765,18 @@ function bind() {
     const data = await post("/api/robot/move-standby");
     toast(`已回到拍照位姿: ${data.target.map((v) => Number(v).toFixed(2)).join(", ")}`);
   });
+  const goHome = () => safeAction(async () => {
+    await post("/api/robot/go-home");
+    toast("机械臂已回零");
+  });
+  $("homeRequired").onclick = goHome;
+  $("homeAdvanced").onclick = goHome;
+  $("authorizeExecution").onclick = () => safeAction(async () => {
+    $("authorizeExecution").disabled = true;
+    $("authorizeExecution").textContent = "正在授权…";
+    await post("/api/run/execute");
+    toast("已授权规划器开始执行");
+  });
 
   $("reloadConfig").onclick = () => safeAction(async () => {
     await loadRunConfig();
@@ -769,3 +851,10 @@ window.addEventListener("DOMContentLoaded", async () => {
   setInterval(poll, 1000);
   setInterval(refreshImages, 1200);
 });
+
+if (typeof module !== "undefined" && module.exports) {
+  module.exports = {
+    executionApprovalRequired,
+    executionApprovalView,
+  };
+}

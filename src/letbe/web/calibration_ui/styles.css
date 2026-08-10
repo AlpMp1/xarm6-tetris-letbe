@@ -396,6 +396,21 @@ tr.needs-review {
   min-width: 0;
 }
 
+.approval-controls {
+  display: grid;
+  gap: 6px;
+  margin-top: 12px;
+}
+
+.approval-controls span {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.task-buttons button {
+  flex: 1 1 0;
+}
+
 .placement-source-card {
   grid-column: 1 / -1;
   display: grid;

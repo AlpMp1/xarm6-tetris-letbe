@@ -320,6 +320,13 @@ target_link_libraries(bd_height_fit
 )
 
 if(CATKIN_ENABLE_TESTING)
+  find_program(NODE_EXECUTABLE node)
+  if(NODE_EXECUTABLE)
+    add_test(NAME test_run_ui_logic
+             COMMAND ${NODE_EXECUTABLE}
+                     ${CMAKE_CURRENT_SOURCE_DIR}/test/test_run_ui_logic.js)
+  endif()
+
   catkin_add_gtest(test_public_repository_contract
                    test/test_public_repository_contract.cpp)
   if(TARGET test_public_repository_contract)

@@ -59,6 +59,10 @@
           <span>转运模式</span><strong id="transferMode">-</strong>
           <span>最后错误</span><strong id="motionError">none</strong>
         </div>
+        <div class="approval-controls">
+          <button id="authorizeExecution" class="primary" disabled>等待任务启动</button>
+          <span id="executionApprovalHint">预检通过后才能授权执行</span>
+        </div>
       </section>
 
       <section class="panel">
@@ -102,7 +106,10 @@
         <div class="run-card">
           <h2>必选运行</h2>
           <p>保存当前参数后启动必选流程，继续使用原来的视觉确认窗口。</p>
-          <button id="startRequired" class="primary">运行必选任务</button>
+          <div class="button-row task-buttons">
+            <button id="startRequired" class="primary">运行必选任务</button>
+            <button id="homeRequired" disabled>回零位</button>
+          </div>
         </div>
         <div class="run-card">
           <h2>进阶运行</h2>
@@ -117,7 +124,10 @@
             <button id="clearColors">清空</button>
           </div>
           <p>颜色顺序（execution/advanced_color_order）是颜色优先级，至少覆盖现场会出现的颜色。</p>
-          <button id="startAdvanced" class="primary">运行进阶任务</button>
+          <div class="button-row task-buttons">
+            <button id="startAdvanced" class="primary">运行进阶任务</button>
+            <button id="homeAdvanced" disabled>回零位</button>
+          </div>
         </div>
       </section>
 
