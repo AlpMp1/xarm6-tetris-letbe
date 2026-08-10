@@ -112,6 +112,33 @@ TEST(ControllerMotionPlanTest,
   EXPECT_TRUE(steps[1].command.use_joint_transfer);
 }
 
+TEST(ControllerMotionPlanTest,
+     DisabledContinuityKeepsConfiguredJointTransferSpeed) {
+  letbe::MoveServiceConfig move;
+  letbe::J6ControlConfig j6;
+  j6.continuity_enabled = false;
+  letbe::TransferMotionConfig transfer;
+  transfer.joint_speed_deg_s = 60.0;
+  transfer.joint_acc_deg_s2 = 180.0;
+  letbe::J6RunTransition step;
+  step.command.step_index = 3;
+  step.command.use_joint_transfer = true;
+  step.command.transfer_mode = "joint_ik";
+  step.command.transfer_joints = {0, 1, 2, 3, 4, 0.5};
+
+  const letbe::ControllerMotionPlan plan = letbe::BuildControllerMotionPlan(
+      {step}, move, j6, transfer);
+
+  ASSERT_EQ(6u, plan.segments.size());
+  EXPECT_EQ(letbe::ControllerMotionPrimitive::kJoint,
+            plan.segments[3].motion.primitive);
+  EXPECT_EQ(letbe::ControllerMotionRole::kJointTransfer,
+            plan.segments[3].role);
+  EXPECT_NEAR(plan.segments[3].motion.speed, 60.0 * kPi / 180.0, 1e-12);
+  EXPECT_NEAR(plan.segments[3].motion.acceleration,
+              180.0 * kPi / 180.0, 1e-12);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {

@@ -299,6 +299,22 @@ TEST(J6SafetyPlannerTest, PlansContinuousJ6ForHighLevelJointTransfer) {
   EXPECT_NEAR(plan.transfer_joints[5], Deg(190.0), 1e-9);
 }
 
+TEST(J6SafetyPlannerTest, DisabledContinuityStillPlansHighJointTransfer) {
+  J6ControlConfig disabled = SafetyConfig();
+  disabled.continuity_enabled = false;
+  Joint6 current{};
+  Joint6 lift{};
+  Joint6 place{};
+  place[0] = Deg(20.0);
+  place[5] = Deg(160.0);
+
+  const letbe::JointTransferPlan plan = letbe::PlanJointTransfer(
+      disabled, TransferConfig(), current, lift, place);
+
+  ASSERT_TRUE(plan.ok) << plan.reason;
+  EXPECT_NEAR(plan.transfer_joints[5], Deg(160.0), 1e-9);
+}
+
 TEST(J6SafetyPlannerTest, RejectsUnsafeJointTransferWithoutRequestingUnwind) {
   Joint6 current{};
   current[5] = Deg(140.0);
