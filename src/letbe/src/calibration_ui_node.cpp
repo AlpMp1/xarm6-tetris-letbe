@@ -27,6 +27,7 @@
 #include <ros/package.h>
 #include <ros/ros.h>
 #include <sensor_msgs/image_encodings.h>
+#include <std_srvs/Trigger.h>
 #include <xarm_msgs/ClearErr.h>
 #include <xarm_msgs/Move.h>
 #include <xarm_msgs/RobotMsg.h>
@@ -526,6 +527,10 @@ class CalibrationUiNode {
 
     move_client_ =
         nh_.serviceClient<xarm_msgs::Move>(config_.move_service.move_line_service);
+    go_home_client_ = nh_.serviceClient<xarm_msgs::Move>(
+        config_.move_service.go_home_service);
+    authorize_execution_client_ =
+        nh_.serviceClient<std_srvs::Trigger>("/letbe/authorize_execution");
     clear_err_client_ = nh_.serviceClient<xarm_msgs::ClearErr>(
         config_.move_service.clear_err_service);
     motion_ctrl_client_ = nh_.serviceClient<xarm_msgs::SetAxis>(
@@ -741,6 +746,9 @@ class CalibrationUiNode {
     if (request.method == "POST" && request.path == "/api/robot/move-standby") {
       return HandleMoveStandby();
     }
+    if (request.method == "POST" && request.path == "/api/robot/go-home") {
+      return HandleGoHome();
+    }
     if (request.method == "POST" && request.path == "/api/robot/write-current-pose") {
       return HandleWriteCurrentPose(request);
     }
@@ -774,6 +782,9 @@ class CalibrationUiNode {
     }
     if (request.method == "POST" && request.path == "/api/run/advanced/start") {
       return HandleRunStart(request, "advanced");
+    }
+    if (request.method == "POST" && request.path == "/api/run/execute") {
+      return HandleAuthorizeExecution();
     }
     if (request.method == "POST" && request.path == "/api/run/vision-check/start") {
       return HandleRunStart(request, "vision_check");
@@ -1777,6 +1788,53 @@ class CalibrationUiNode {
         error);
   }
 
+  bool CallGoHomeRaw(std::string* error) {
+    if (!go_home_client_.waitForExistence(ros::Duration(5.0))) {
+      if (error != nullptr) {
+        *error = "go_home service unavailable";
+      }
+      return false;
+    }
+    xarm_msgs::Move service;
+    service.request.mvvelo =
+        static_cast<float>(config_.move_service.go_home_mvvelo);
+    service.request.mvacc =
+        static_cast<float>(config_.move_service.go_home_mvacc);
+    service.request.mvtime =
+        static_cast<float>(config_.move_service.go_home_mvtime);
+    nh_.setParam(config_.move_service.wait_for_finish_param, true);
+    if (!go_home_client_.call(service)) {
+      if (error != nullptr) {
+        *error = "go_home service call failed";
+      }
+      return false;
+    }
+    if (service.response.ret != 0) {
+      if (error != nullptr) {
+        *error = "ret=" + std::to_string(service.response.ret) +
+                 " message=" + service.response.message;
+      }
+      return false;
+    }
+    return true;
+  }
+
+  bool CallGoHome(std::string* error) {
+    return calibration::ExecutePreparedXArmMove(
+        [this](std::string* detail) { return CallClearErr(detail); },
+        [this](std::string* detail) {
+          return CallMotionCtrlEnable(detail);
+        },
+        [this](std::string* detail) {
+          return CallSetInt16(&set_mode_client_, 0, detail);
+        },
+        [this](std::string* detail) {
+          return CallSetInt16(&set_state_client_, 0, detail);
+        },
+        [this](std::string* detail) { return CallGoHomeRaw(detail); },
+        error);
+  }
+
   bool WaitForFrameAfter(std::uint64_t sequence,
                          cv::Mat* frame,
                          std::string* error) {
@@ -1922,6 +1980,32 @@ class CalibrationUiNode {
                             NumJson(target[3]) + "," + NumJson(target[4]) + "," +
                             NumJson(target[5]) + "]}",
                         "moved to standby pose");
+  }
+
+  http::HttpResponse HandleGoHome() {
+    std::lock_guard<std::mutex> lifecycle_lock(xarm_lifecycle_mutex_);
+    if (IsRunningPid(runtime_.pid)) {
+      return JsonError(409, "运行流程仍在活动，不能并发回零",
+                       "runtime_active");
+    }
+    RobotConnectionSnapshot connection;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      connection = xarm_connection_.Snapshot(
+          ros::WallTime::now().toSec(), IsRunningPid(xarm_.pid),
+          config_.robot.connect_timeout_sec,
+          config_.robot.state_freshness_sec);
+    }
+    if (connection.phase != RobotConnectionPhase::kReady) {
+      return JsonError(409, "机械臂尚未连接或反馈不新鲜，不能回零",
+                       "robot_not_ready");
+    }
+
+    std::string error;
+    if (!CallGoHome(&error)) {
+      return JsonError(500, error, "go_home_failed");
+    }
+    return JsonResponse("{}", "机械臂已回零");
   }
 
   http::HttpResponse HandleTrayVerifyCapture() {
@@ -3169,7 +3253,8 @@ class CalibrationUiNode {
     std::ostringstream command;
     command << "roslaunch letbe full_system.launch "
             << "app_config_path:=" << ShellQuote(app_config_path_) << " "
-            << "wait_for_vision_window_confirm:=true ";
+            << "wait_for_vision_window_confirm:=true "
+            << "go_home_before_vision:=false ";
     if (mode == "advanced") {
       command << "task_entry_mode:=advanced dry_run:=false "
               << "advanced_expected_total:="
@@ -3190,6 +3275,27 @@ class CalibrationUiNode {
     return JsonResponse("{\"backup_path\":" + Q(result.backup_path.string()) +
                             ",\"mode\":" + Q(mode) + "}",
                         "runtime started");
+  }
+
+  http::HttpResponse HandleAuthorizeExecution() {
+    if (!IsRunningPid(runtime_.pid)) {
+      return JsonError(409, "当前没有活动的正式运行流程",
+                       "runtime_not_running");
+    }
+    if (!authorize_execution_client_.waitForExistence(ros::Duration(2.0))) {
+      return JsonError(503, "规划器执行授权服务不可用",
+                       "authorization_service_unavailable");
+    }
+    std_srvs::Trigger service;
+    if (!authorize_execution_client_.call(service)) {
+      return JsonError(503, "调用规划器执行授权服务失败",
+                       "authorization_call_failed");
+    }
+    if (!service.response.success) {
+      return JsonError(409, service.response.message,
+                       "execution_not_awaiting_authorization");
+    }
+    return JsonResponse("{}", service.response.message);
   }
 
   http::HttpResponse HandleWriteConfig(const http::HttpRequest& request) {
@@ -3255,6 +3361,8 @@ class CalibrationUiNode {
   ros::Subscriber planning_status_sub_;
   ros::Subscriber execution_status_sub_;
   ros::ServiceClient move_client_;
+  ros::ServiceClient go_home_client_;
+  ros::ServiceClient authorize_execution_client_;
   ros::ServiceClient clear_err_client_;
   ros::ServiceClient motion_ctrl_client_;
   ros::ServiceClient set_mode_client_;

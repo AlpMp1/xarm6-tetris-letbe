@@ -1633,9 +1633,11 @@ class PlannerNode {
 
   bool PrepareAdvancedVisionPose() {
     if (!config_.execution.dry_run) {
-      if (!PrepareXArmForMotion("before advanced vision go_home") ||
-          !CallGoHome("before advanced vision")) {
-        return false;
+      if (config_.execution.go_home_before_vision) {
+        if (!PrepareXArmForMotion("before advanced vision go_home") ||
+            !CallGoHome("before advanced vision")) {
+          return false;
+        }
       }
       if (config_.execution.prepare_arm_before_vision &&
           !PrepareArm("before advanced vision")) {
