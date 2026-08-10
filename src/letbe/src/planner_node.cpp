@@ -1257,6 +1257,9 @@ class PlannerNode {
         stage_ != PlannerStage::kAdvancedWaitVision) {
       return;
     }
+    if (!preflight_attempt_latch_.ShouldProcessFrame()) {
+      return;
+    }
 
     cv_bridge::CvImageConstPtr cv_ptr;
     try {
@@ -1368,6 +1371,7 @@ class PlannerNode {
 
     const FrozenJ6RunPlan frozen = PreflightRun(result.commands);
     if (!frozen.ok) {
+      preflight_attempt_latch_.MarkFailed();
       PublishPreflightFailure(frozen, result.commands.size());
       ROS_ERROR_STREAM("execution blocked by full-run J6 preflight: "
                        << frozen.reason);
