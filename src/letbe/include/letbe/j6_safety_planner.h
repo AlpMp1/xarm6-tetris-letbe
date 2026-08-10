@@ -59,6 +59,11 @@ struct JointTransferPlan {
 
 double UnwrapNear(double reference_rad, double wrapped_rad);
 
+// Returns the boundary used by planning-time candidate checks. Disabling
+// continuity removes the early soft corridor while the hard limit remains a
+// separate, unconditional safety boundary.
+double EffectiveJ6PlanningLimitRad(const J6ControlConfig& config);
+
 // Validates the direct high-level transfer as a carrying motion. In
 // particular, this function can never request an unwind between pick and
 // place; an unsafe transfer must be rejected or replaced before suction.

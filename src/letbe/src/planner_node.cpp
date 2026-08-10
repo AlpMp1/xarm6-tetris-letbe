@@ -753,14 +753,8 @@ class PlannerNode {
         DegreesToRadians(config_.j6_control.center_deg);
     const double hard_limit =
         DegreesToRadians(config_.j6_control.hard_limit_deg);
-    const double configured_planning =
-        DegreesToRadians(config_.j6_control.planning_limit_deg);
-    const double margin_planning = hard_limit -
-        DegreesToRadians(config_.j6_control.prediction_margin_deg);
-    options.planning_limit_rad = config_.j6_control.safety_enabled
-                                     ? std::min(configured_planning,
-                                                margin_planning)
-                                     : hard_limit;
+    options.planning_limit_rad =
+        EffectiveJ6PlanningLimitRad(config_.j6_control);
     options.hard_limit_rad = hard_limit;
     return options;
   }

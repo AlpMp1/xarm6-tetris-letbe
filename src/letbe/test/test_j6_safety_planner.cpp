@@ -197,6 +197,34 @@ TEST(J6SafetyPlannerTest, ContinuityMasterSwitchKeepsHardLimitProtection) {
             J6DecisionCode::kHardLimit);
 }
 
+TEST(J6SafetyPlannerTest, DisabledContinuityUsesOnlyTheHardBoundary) {
+  J6ControlConfig disabled = SafetyConfig();
+  disabled.continuity_enabled = false;
+  disabled.auto_unwind_enabled = true;
+
+  EXPECT_NEAR(letbe::EffectiveJ6PlanningLimitRad(disabled), Deg(180.0),
+              1e-9);
+  EXPECT_EQ(Select(Joint6{}, {Candidate(0, {160.0})}, true, 0.0, false,
+                   disabled)
+                .code,
+            J6DecisionCode::kUseCandidate);
+  EXPECT_EQ(Select(Joint6{}, {Candidate(0, {180.0})}, true, 0.0, false,
+                   disabled)
+                .code,
+            J6DecisionCode::kHardLimit);
+}
+
+TEST(J6SafetyPlannerTest, EnabledContinuityKeepsTheConfiguredSoftBoundary) {
+  const J6ControlConfig enabled = SafetyConfig();
+
+  EXPECT_NEAR(letbe::EffectiveJ6PlanningLimitRad(enabled), Deg(150.0),
+              1e-9);
+  EXPECT_EQ(Select(Joint6{}, {Candidate(0, {150.0})}, true, 0.0, false,
+                   enabled)
+                .code,
+            J6DecisionCode::kNoSafeCandidate);
+}
+
 TEST(J6SafetyPlannerTest, EnforcesPredictionMarginIndependently) {
   J6ControlConfig config = SafetyConfig();
   config.planning_limit_deg = 170.0;

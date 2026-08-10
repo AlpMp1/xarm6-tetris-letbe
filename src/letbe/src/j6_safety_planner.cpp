@@ -75,9 +75,9 @@ CandidateEvaluation EvaluateCandidate(
   }
 
   const double center = DegToRad(j6_config.center_deg);
-  const double planning_limit = DegToRad(j6_config.planning_limit_deg);
+  const double planning_limit =
+      EffectiveJ6PlanningLimitRad(j6_config);
   const double hard_limit = DegToRad(j6_config.hard_limit_deg);
-  const double margin = DegToRad(j6_config.prediction_margin_deg);
   const double maximum_other_jump =
       DegToRad(transfer_config.max_joint_jump_deg);
 
@@ -92,8 +92,7 @@ CandidateEvaluation EvaluateCandidate(
       return false;
     }
     if (j6_config.safety_enabled &&
-        (absolute_from_center >= planning_limit ||
-         hard_limit - absolute_from_center < margin)) {
+        absolute_from_center >= planning_limit) {
       evaluation.reason = "candidate leaves the J6 planning corridor";
       return false;
     }
@@ -190,6 +189,18 @@ J6StepDecision Use(const CandidateEvaluation& evaluation) {
 }
 
 }  // namespace
+
+double EffectiveJ6PlanningLimitRad(const J6ControlConfig& config) {
+  const double hard_limit = DegToRad(config.hard_limit_deg);
+  if (!config.safety_enabled || !config.continuity_enabled) {
+    return hard_limit;
+  }
+  const double margin_boundary = std::nextafter(
+      hard_limit - DegToRad(config.prediction_margin_deg),
+      std::numeric_limits<double>::infinity());
+  return std::min(DegToRad(config.planning_limit_deg),
+                  margin_boundary);
+}
 
 double UnwrapNear(double reference_rad, double wrapped_rad) {
   if (!std::isfinite(reference_rad) || !std::isfinite(wrapped_rad)) {
