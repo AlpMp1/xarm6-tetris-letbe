@@ -49,6 +49,7 @@ include_directories(
 # letbe_core keeps the reusable plain-C++ logic together so both ROS nodes
 # can stay thin and mostly act as glue / orchestration layers.
 add_library(letbe_core
+  src/adaptive_j6_path.cpp
   src/arrival_monitor.cpp
   src/j6_run_search.cpp
   src/j6_safety_planner.cpp
@@ -443,6 +444,12 @@ if(CATKIN_ENABLE_TESTING)
                    test/test_j6_safety_planner.cpp)
   if(TARGET test_j6_safety_planner)
     target_link_libraries(test_j6_safety_planner letbe_core)
+  endif()
+
+  catkin_add_gtest(test_adaptive_j6_path
+                   test/test_adaptive_j6_path.cpp)
+  if(TARGET test_adaptive_j6_path)
+    target_link_libraries(test_adaptive_j6_path letbe_core)
   endif()
 
   catkin_add_gtest(test_j6_run_search test/test_j6_run_search.cpp)
