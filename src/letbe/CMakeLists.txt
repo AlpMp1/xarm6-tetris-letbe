@@ -66,6 +66,7 @@ add_library(letbe_core
   src/wrist_branch_continuity.cpp
   src/xarm_planning_client.cpp
   src/yaw_candidates.cpp
+  src/yaw_run_search.cpp
 )
 
 add_dependencies(letbe_core
@@ -425,6 +426,11 @@ if(CATKIN_ENABLE_TESTING)
   catkin_add_gtest(test_yaw_candidates test/test_yaw_candidates.cpp)
   if(TARGET test_yaw_candidates)
     target_link_libraries(test_yaw_candidates letbe_core)
+  endif()
+
+  catkin_add_gtest(test_yaw_run_search test/test_yaw_run_search.cpp)
+  if(TARGET test_yaw_run_search)
+    target_link_libraries(test_yaw_run_search letbe_core)
   endif()
 
   catkin_add_gtest(test_pick_place_waypoints
