@@ -89,6 +89,11 @@ function executionApprovalRequired(
     || (!!transferEnabled && transferMode === "joint_ik");
 }
 
+function effectiveExecutionApprovalRequired(
+  runtimeRunning, runtimeRequired, formRequired) {
+  return runtimeRunning ? !!runtimeRequired : !!formRequired;
+}
+
 function executionApprovalView(manualRequired, runtimeRunning, segment) {
   if (!manualRequired) {
     return { enabled: false, label: "当前模式预检后自动执行" };
@@ -254,7 +259,12 @@ function updateExecutionApprovalButton() {
     runApp.runStatus && runApp.runStatus.runtime.running);
   const state = runApp.status && runApp.status.runtime_state;
   const view = executionApprovalView(
-    manualApprovalConfigured(), runtimeRunning,
+    effectiveExecutionApprovalRequired(
+      runtimeRunning,
+      runApp.runStatus
+        && runApp.runStatus.manual_execution_approval_required,
+      manualApprovalConfigured()),
+    runtimeRunning,
     state ? state.segment : "");
   button.disabled = !view.enabled;
   button.textContent = view.label;
@@ -855,6 +865,7 @@ window.addEventListener("DOMContentLoaded", async () => {
 if (typeof module !== "undefined" && module.exports) {
   module.exports = {
     executionApprovalRequired,
+    effectiveExecutionApprovalRequired,
     executionApprovalView,
   };
 }

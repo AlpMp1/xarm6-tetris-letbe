@@ -437,6 +437,7 @@ class PlannerNode {
  private:
   bool AuthorizeExecution(std_srvs::Trigger::Request&,
                           std_srvs::Trigger::Response& response) {
+    std::lock_guard<std::mutex> wait_lock(approval_wait_mutex_);
     const ExecutionAuthorizationResult result =
         execution_approval_gate_.TryAuthorize();
     response.success = result.accepted;
@@ -1435,6 +1436,7 @@ class PlannerNode {
     PublishPreflightSuccess(frozen);
 
     execution_approval_gate_.MarkPreflightComplete();
+    std::unique_lock<std::mutex> approval_lock(approval_wait_mutex_);
     if (execution_approval_gate_.awaiting()) {
       const int last_step = frozen.steps.empty()
                                 ? 0
@@ -1443,15 +1445,14 @@ class PlannerNode {
           "awaiting_execution", last_step,
           "整轮预检已通过，请在前端点击“开始执行”");
       ROS_WARN("full-run preflight passed; waiting for explicit execution authorization");
-      std::unique_lock<std::mutex> lock(approval_wait_mutex_);
       while (ros::ok() && !execution_approval_gate_.authorized()) {
-        approval_cv_.wait_for(lock, std::chrono::seconds(1));
+        approval_cv_.wait_for(approval_lock, std::chrono::seconds(1));
       }
       if (!ros::ok()) {
         ROS_WARN("execution authorization wait cancelled during shutdown");
         return;
       }
-      lock.unlock();
+      approval_lock.unlock();
 
       std::string state_error;
       if (!ValidatePlanningState(ReadState(), &state_error)) {
@@ -1464,6 +1465,8 @@ class PlannerNode {
                          << state_error);
         return;
       }
+    } else {
+      approval_lock.unlock();
     }
     if (!execution_approval_gate_.ConsumeReady()) {
       preflight_attempt_latch_.MarkFailed();

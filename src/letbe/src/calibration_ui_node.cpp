@@ -39,6 +39,7 @@
 #include "letbe/calibration_fit.h"
 #include "letbe/calibration_session.h"
 #include "letbe/circle_pick_extractor.h"
+#include "letbe/execution_approval_gate.h"
 #include "letbe/pick_square_extractor.h"
 #include "letbe/robot_connection.h"
 #include "letbe/runtime_config.h"
@@ -2486,8 +2487,11 @@ class CalibrationUiNode {
 
   http::HttpResponse HandleRunStatus() {
     std::lock_guard<std::mutex> lock(mutex_);
+    const bool runtime_running = IsRunningPid(runtime_.pid);
     std::ostringstream out;
-    out << "{\"runtime\":" << ProcessJson(runtime_, IsRunningPid(runtime_.pid))
+    out << "{\"runtime\":" << ProcessJson(runtime_, runtime_running)
+        << ",\"manual_execution_approval_required\":"
+        << BoolJson(runtime_running && runtime_manual_approval_required_)
         << ",\"defaults\":{\"robot_ip\":" << Q(config_.robot.ip_address)
         << ",\"color_exposure\":" << NumJson(config_.camera.color_exposure)
         << ",\"color_gain\":" << NumJson(config_.camera.color_gain)
@@ -3270,6 +3274,13 @@ class CalibrationUiNode {
     if (!StartProcess(&runtime_, command.str(), &error)) {
       return JsonError(400, error, "process_start_failed");
     }
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      runtime_manual_approval_required_ =
+          ManualExecutionApprovalRequired(
+              mode == "vision_check", validated_config.j6_control,
+              validated_config.transfer_motion);
+    }
     AddLog("runtime", "info", "started " + mode + ", backup=" +
                               result.backup_path.string());
     return JsonResponse("{\"backup_path\":" + Q(result.backup_path.string()) +
@@ -3386,6 +3397,7 @@ class CalibrationUiNode {
   std::condition_variable circle_frames_ready_;
   static constexpr std::size_t kCircleFrameCount = 15;
   bool circle_capture_active_ = false;
+  bool runtime_manual_approval_required_ = false;
   std::vector<cv::Mat> circle_capture_frames_;
   std::mutex run_config_transaction_mutex_;
   cv::Mat latest_frame_;
