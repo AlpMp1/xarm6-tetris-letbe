@@ -54,7 +54,7 @@ calibration_ui_node
 
 - 移动到固定拍照姿态，订阅 `/camera/color/image_rect_color`。
 - 执行视觉链路、35 块门槛、必选或进阶策略、坐标变换和路径分配。
-- 实机模式下调用 xArm IK/FK/关节路径服务，生成冻结的全轮 J6 计划。
+- 实机模式下调用 xArm IK/FK 与混合原语 only-check 服务，生成冻结的全轮 J6 计划。
 - 发布 `/letbe/planning_status` 和 `/letbe/vision/annotated`。
 - 逐步调用 `/letbe/move_once`，不直接实现吸盘抓放细节。
 
@@ -79,7 +79,9 @@ calibration_ui_node
 | 状态发布 | `/letbe/execution_status` | 当前运动段、携带状态、J6 和错误 |
 | 业务服务 | `/letbe/move_once` | 单块抓放请求/结果 |
 | xArm 服务 | `/xarm/move_lineb`、`/xarm/move_joint` | 笛卡尔融合轨迹与关节运动 |
-| xArm 服务 | `/xarm/solve_ik`、`solve_fk`、`check_joint_path` | 全轮预检 |
+| xArm 服务 | `/xarm/solve_ik`、`solve_fk` | 最终候选的运动学验证 |
+| xArm 服务 | `/xarm/check_motion_path` | 按真实笛卡尔/关节顺序做整轮控制器预检 |
+| xArm 服务 | `/xarm/check_cartesian_path`、`check_joint_path` | 单一原语检查与起点漂移后的局部重查 |
 | xArm 服务 | `/xarm/vacuum_gripper_set` | 吸盘控制 |
 
 实际名称可能由 namespace 和配置改变，排查时以 `rosservice list`、`rostopic list` 和
@@ -109,7 +111,9 @@ calibration_ui_node
 | `src/letbe/src/runtime_config.cpp`、`vision_pipeline.cpp` | XY/Z 模型读取与坐标解析 |
 | `src/letbe/src/strategy.cpp` | 必选和进阶放置策略 |
 | `src/letbe/src/vision_pipeline.cpp` | 坐标解析、同色实物块分配与路径代价 |
-| `src/letbe/src/j6_safety_planner.cpp`、`j6_run_search.cpp` | 等价角、全轮搜索和解缠决策 |
+| `src/letbe/src/yaw_run_search.cpp`、`adaptive_j6_path.cpp` | 快速语义搜索与最终候选自适应验证 |
+| `src/letbe/src/controller_motion_plan.cpp` | 真实混合运动顺序和关节转运回退 |
+| `src/letbe/src/j6_safety_planner.cpp`、`j6_run_search.cpp` | J6 边界、冻结计划与执行期复核 |
 | `src/letbe/src/planner_node.cpp` | 一轮任务编排与预检 |
 | `src/letbe/src/move_service_node.cpp` | 单块真实运动执行 |
 | `src/letbe/src/calibration_ui_node.cpp` | HTTP 控制面和子进程生命周期 |

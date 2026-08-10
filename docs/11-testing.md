@@ -14,8 +14,8 @@ catkin_make run_tests -j2
 catkin_test_results build/test_results
 ```
 
-最后一行必须是 0 errors、0 failures。当前文档发布前的基线是 482 个测试断言；数量会随
-测试演进，是否通过应以本次 `catkin_test_results` 为准。
+最后一行必须是 0 errors、0 failures。测试数量会随实现演进，是否通过应以本次
+`catkin_test_results` 为准，不以文档中的历史数字判断。
 
 若当前 shell 曾 source 其他 catkin 工作空间并造成包串用，开一个新终端，或在受控环境
 中清除 ROS/catkin 路径变量后仅 source `/opt/ros/noetic/setup.bash` 再构建。
@@ -25,7 +25,8 @@ catkin_test_results build/test_results
 - 视觉轮廓、顶面精修、配置门槛和报告 IO；
 - affine/homography/Z 拟合、标定会话和配置写回；
 - 必选预计算策略、参考点和视觉托盘放置；
-- yaw 等价候选、J6 安全规划、整轮 beam、IK 腕部分支连续性；
+- yaw 等价候选、快速语义搜索、自适应 J6 路径、IK 腕部分支连续性；
+- 混合控制器路径的原语顺序、速度单位和关节转运定点回退；
 - 运动段状态机、到位监控、xArm 服务返回和预检单次触发；
 - 前端 J6 控件、运行状态 JSON、工作空间继承；
 - MIT、维护者、安全默认值和无开发机绝对路径的公开仓库契约。
@@ -86,6 +87,19 @@ roslaunch letbe vision_only.launch
 - `transfer_motion_sec` 与整轮耗时；
 - 最大 J6、总 J6 行程、解缠/回退次数；
 - 控制器拒绝、超时、振动、线缆和吸盘负载。
+
+J6/高位转运的真机顺序固定为：
+
+1. 确认 `/xarm/check_cartesian_path`、`/xarm/check_joint_path` 和
+   `/xarm/check_motion_path` 存在，分别用一条安全样例验证 only-check 后仍能正常运动。
+2. 连续角开启、吸盘关闭，生成一轮 34 步计划，记录 `J6 preflight timing`；正常目标
+   2–5 秒，复杂目标 10 秒以内。
+3. 连续角关闭、高位关节转运开启，确认原始语义计划优先，且不再因把笛卡尔路径误套
+   关节速度而出现首步 code 24。
+4. 空载执行少量步骤，再以保守速度带块执行少量步骤。
+5. 完整 34 步后更换多组随机摆放重复，记录最大 J6、回退、解缠和耗时。
+
+在第 5 步完成前，只能称为软件构建和离线逻辑已验证，不能称为真机整轮已验证。
 
 ## 7. 独立克隆验证
 

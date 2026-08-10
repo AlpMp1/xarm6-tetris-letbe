@@ -61,6 +61,10 @@ raw 和 camera_info 正常后，在页面点击“启动去畸变图”。namesp
 普适处理顺序：确认当前 J6 与反馈 → 检查拍照/抓放姿态和工作区 → 开启连续角与安全解缠
 → 检查形状等价角配置 → 重新规划。不要直接扩大 `max_joint_jump_deg` 或关闭预检。
 
+先找同一轮唯一一条 `J6 preflight timing`。其中 `logical` 是纯等价角搜索，
+`kinematic` 是 IK/FK，`controller` 是 xArm only-check；`finalists` 大于 1 表示前面的完整
+候选不可行，`motion_checks` 大于 1 通常表示某个关节高位段被回退后重新检查。
+
 随机摆放变化会改变抓取位置和 IK，因此每轮都重新从真实状态做整轮预检；修复目标是找到
 完整可执行路径或在抓第一块前明确拒绝，而不是保证任何物理摆法都必然可达。
 
@@ -100,6 +104,23 @@ J6 路径越界。解缠没有“失败后继续抓”的回退；排除原因�
 
 如果配置在页面改过但当前进程没变，是因为保存提示明确写着“下次启动生效”。停止 runtime
 再启动。joint_ik 只优化高位传送段，吸盘等待、下降和抬升不变，所以整轮肉眼差异可能小。
+
+当前整轮预检使用 `/xarm/check_motion_path` 保持真实混合执行顺序。若所有步骤都显示
+`cartesian_fallback`，检查是否启动了包含该服务的当前 xArm 驱动：
+
+```bash
+rosservice list | grep /xarm/check_motion_path
+```
+
+### `only_check_result=24`
+
+24 表示控制器判断某一真实运动段超速，不等于 J6 达到硬限位。看错误中的 `segment` 和
+对应 `transfer_mode`：
+
+- 关节高位段失败且允许回退：规划器会在吸取前切成笛卡尔高位段并重查；
+- 笛卡尔段失败：检查 `move_mvvelo`、`move_mvacc`、半径和目标姿态；
+- 空载解缠段失败：检查 `unwind_speed_deg_s` 与 `unwind_acc_deg_s2`；
+- 不要用降低另一种原语的速度来处理，也不要关闭预检掩盖错误。
 
 ## 10. 识别数量不是 35/托盘不是 140
 
