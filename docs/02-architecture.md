@@ -49,12 +49,14 @@ calibration_ui_node
 - 订阅原图、annotated 图、机械臂状态、规划状态和执行状态。
 - 只有收到新鲜 `/xarm/xarm_states`、用户确认当前标定且运行配置校验通过，才允许正式任务。
 - 页面保存参数会更新 `config/app.yaml`，并返回备份路径。
+- 提供显式 `go_home` 与预检后执行授权；运行进程活动时拒绝并发回零。
 
 ### `planner_node`
 
 - 移动到固定拍照姿态，订阅 `/camera/color/image_rect_color`。
 - 执行视觉链路、35 块门槛、必选或进阶策略、坐标变换和路径分配。
 - 实机模式下调用 xArm IK/FK 与混合原语 only-check 服务，生成冻结的全轮 J6 计划。
+- 增强 J6 模式下等待 `/letbe/authorize_execution` 的单轮授权，并在授权后复核实时状态。
 - 发布 `/letbe/planning_status` 和 `/letbe/vision/annotated`。
 - 逐步调用 `/letbe/move_once`，不直接实现吸盘抓放细节。
 
@@ -78,6 +80,7 @@ calibration_ui_node
 | 状态发布 | `/letbe/planning_status` | 当前规划步骤、J6 选择、错误信息 |
 | 状态发布 | `/letbe/execution_status` | 当前运动段、携带状态、J6 和错误 |
 | 业务服务 | `/letbe/move_once` | 单块抓放请求/结果 |
+| 业务服务 | `/letbe/authorize_execution` | 增强模式整轮预检后的单次执行授权 |
 | xArm 服务 | `/xarm/move_lineb`、`/xarm/move_joint` | 笛卡尔融合轨迹与关节运动 |
 | xArm 服务 | `/xarm/solve_ik`、`solve_fk` | 最终候选的运动学验证 |
 | xArm 服务 | `/xarm/check_motion_path` | 按真实笛卡尔/关节顺序做整轮控制器预检 |
@@ -96,8 +99,10 @@ calibration_ui_node
    则直接使用棋盘到机器人变换。两种模式再分别计算抓取/放置 Z。
 5. 策略生成目标序列，assignment 只在同色剩余实物块之间选择，不改策略放置次序。
 6. 全轮 J6 规划通过 IK、分支连续性和硬边界检查选定每一步语义等价角；计划随后冻结。
-7. `move_service_node` 按冻结计划执行，每段仍检查真实反馈和 J6 硬边界。
-8. 任一步失败即停止后续调度并通过状态 topic 与页面显示原因。
+7. 连续角或 `joint_ik` 高位转运开启时，页面等待操作者点击“开始执行”；授权后规划器
+   再次复核实时反馈。两个增强功能都关闭时本步自动通过。
+8. `move_service_node` 按冻结计划执行，每段仍检查真实反馈和 J6 硬边界。
+9. 任一步失败即停止后续调度并通过状态 topic 与页面显示原因。
 
 各环节细节分别见[标定](04-calibration.md)、[视觉](05-vision.md)、[策略](06-strategy.md)
 和[运动与 J6](07-motion-and-j6.md)。

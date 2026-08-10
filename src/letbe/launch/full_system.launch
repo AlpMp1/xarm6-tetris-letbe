@@ -5,8 +5,9 @@
     2. planner_node：负责视觉、策略和是否触发执行
 
     当前正式流程：
-    planner_node 先移动到 execution.standby_pose，再取图显示确认窗口；
-    确认后直接执行抓放，不在分析后或结束后调用 go_home。
+    直接使用本 launch 时默认先 go_home，再移动到 execution.standby_pose；
+    前端启动会传 go_home_before_vision:=false，直接到 standby_pose。
+    确认画面后先做整轮预检；增强 J6 模式还需前端显式授权。
     建议在 vision_only.launch 已经确认稳定后，再切到这里。
   -->
   <arg name="image_topic" default="/camera/color/image_rect_color"/>

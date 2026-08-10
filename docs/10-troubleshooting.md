@@ -45,7 +45,17 @@ raw 和 camera_info 正常后，在页面点击“启动去畸变图”。namesp
 3. 页面是否显示 xArm ready、标定已确认、顶面精修与 J6 安全通过？
 4. 日志是否已经出现 `execution blocked by full-run J6 preflight`？若有，机械臂不动是正确
    行为，查看其前面的具体 step、IK/branch/path 原因。
-5. 是否已有旧 runtime 进程或一次性任务已结束？停止后重新启动，不要只对旧窗口按键。
+5. 页面 J6 面板是否显示“开始执行”？连续角或 `joint_ik` 高位转运开启时，Enter 只确认
+   视觉并启动预检；必须等 `awaiting_execution` 后点击该按钮。按钮显示“等待整轮预检”
+   时不要重复按 Enter。
+6. 是否已有旧 runtime 进程或一次性任务已结束？停止后重新启动，不要只对旧窗口按键。
+
+如果“开始执行”是灰色，按按钮文字区分：
+
+- “当前模式预检后自动执行”：两个增强功能都关闭，无需点击；
+- “等待整轮预检”：IK/FK 或控制器检查尚未结束；
+- “预检失败，不能执行”：本轮已经锁止，修正原因后停止并重启任务；
+- “等待任务启动”：没有活动 runtime，或任务已经结束。
 
 ## 5. `J6 preflight ... all semantic yaw candidates failed`
 
@@ -54,6 +64,8 @@ raw 和 camera_info 正常后，在页面点击“启动去畸变图”。namesp
 
 - `IK failed`：目标姿态/位置不可达或求解服务异常；
 - `IK branch jumps at J4` / branch：逆解切换腕部支路，代码拒绝突跳；
+- `IK branch reaches the hard J6 limit`：某个连续腕部支路展开后越过硬边界；程序会继续
+  尝试其余 IK 重试，只有全部重试都不安全才让该候选失败；
 - `candidate leaves the J6 planning corridor`：开启连续角时超出连续角软规划走廊；
 - `candidate reaches the J6 hard limit`：达到始终生效的绝对拒绝线；
 - `controller rejected ... path`：xArm 路径检查拒绝；
