@@ -54,7 +54,8 @@ raw 和 camera_info 正常后，在页面点击“启动去畸变图”。namesp
 
 - `IK failed`：目标姿态/位置不可达或求解服务异常；
 - `IK branch jumps at J4` / branch：逆解切换腕部支路，代码拒绝突跳；
-- `candidate leaves the J6 planning corridor`：接近规划/硬边界；
+- `candidate leaves the J6 planning corridor`：开启连续角时超出连续角软规划走廊；
+- `candidate reaches the J6 hard limit`：达到始终生效的绝对拒绝线；
 - `controller rejected ... path`：xArm 路径检查拒绝；
 - `robot feedback is stale`：起点状态不可用。
 
@@ -70,8 +71,10 @@ raw 和 camera_info 正常后，在页面点击“启动去畸变图”。namesp
 
 ## 6. 预检反复刷日志但不执行
 
-当前实现对一次任务只允许一次完整预检尝试；预检失败后不会因新相机帧无限重试。若看到
-多轮完整识别与预检，先检查是否启动了多个 `planner_node` 或页面/命令行重复启动：
+当前实现对一次任务只允许一次完整预检尝试；预检失败后，后续相机帧会在视觉识别前直接
+返回，不会继续占用 CPU 重跑 34 步。修正配置或现场状态后，必须在页面停止并重新启动任务
+才能开始新一次预检。若仍看到多轮完整识别与预检，检查是否启动了多个 `planner_node` 或
+页面/命令行重复启动：
 
 ```bash
 rosnode list | grep planner_node
@@ -104,6 +107,11 @@ J6 路径越界。解缠没有“失败后继续抓”的回退；排除原因�
 
 如果配置在页面改过但当前进程没变，是因为保存提示明确写着“下次启动生效”。停止 runtime
 再启动。joint_ik 只优化高位传送段，吸盘等待、下降和抬升不变，所以整轮肉眼差异可能小。
+
+连续角可以关闭，高位 `joint_ik` 仍应独立工作。关闭连续角后如果日志仍报告
+`J6 planning corridor`，说明运行的不是包含解耦修复的当前构建；重新编译、source 当前
+工作空间并重启任务。若报告 `J6 hard limit`，则是始终生效的绝对边界，不能用关闭连续角
+绕过。
 
 当前整轮预检使用 `/xarm/check_motion_path` 保持真实混合执行顺序。若所有步骤都显示
 `cartesian_fallback`，检查是否启动了包含该服务的当前 xArm 驱动：
