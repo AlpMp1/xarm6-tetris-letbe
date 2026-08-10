@@ -78,7 +78,7 @@ TEST(J6SafetyPlannerTest, EnabledContinuityKeepsTheConfiguredSoftBoundary) {
 Run:
 
 ```bash
-catkin_make --pkg letbe tests
+catkin_make tests
 devel/lib/letbe/test_j6_safety_planner --gtest_filter='*DisabledContinuityUsesOnlyTheHardBoundary:*EnabledContinuityKeepsTheConfiguredSoftBoundary'
 ```
 
@@ -112,7 +112,7 @@ double EffectiveJ6PlanningLimitRad(const J6ControlConfig& config) {
 Run:
 
 ```bash
-catkin_make --pkg letbe tests
+catkin_make tests
 devel/lib/letbe/test_j6_safety_planner
 devel/lib/letbe/test_adaptive_j6_path
 ```
@@ -177,7 +177,7 @@ EXPECT_NEAR(plan.segments[3].motion.speed, 60.0 * kPi / 180.0, 1e-9);
 Run:
 
 ```bash
-catkin_make --pkg letbe tests
+catkin_make tests
 devel/lib/letbe/test_j6_safety_planner --gtest_filter='*DisabledContinuityStillPlansHighJointTransfer'
 devel/lib/letbe/test_controller_motion_plan --gtest_filter='*DisabledContinuity*'
 ```
@@ -240,7 +240,7 @@ TEST(PreflightAttemptLatchTest, FailedAttemptBlocksFramesUntilReset) {
 - [ ] **Step 2: 运行测试并确认 RED**
 
 ```bash
-catkin_make --pkg letbe tests
+catkin_make tests
 devel/lib/letbe/test_preflight_attempt_latch --gtest_filter='*FailedAttemptBlocksFramesUntilReset'
 ```
 
@@ -277,7 +277,7 @@ preflight_attempt_latch_.MarkFailed();
 - [ ] **Step 4: 运行聚焦测试并确认 GREEN**
 
 ```bash
-catkin_make --pkg letbe tests
+catkin_make tests
 devel/lib/letbe/test_preflight_attempt_latch
 ```
 
@@ -318,7 +318,7 @@ TEST(PreflightMetricsTest, FormatsControllerStageWithExactSegmentCount) {
 - [ ] **Step 2: 运行并确认 RED**
 
 ```bash
-catkin_make --pkg letbe tests
+catkin_make tests
 devel/lib/letbe/test_preflight_metrics --gtest_filter='*FormatsControllerStageWithExactSegmentCount'
 ```
 
