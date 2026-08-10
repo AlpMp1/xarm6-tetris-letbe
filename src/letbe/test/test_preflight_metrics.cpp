@@ -26,6 +26,11 @@ TEST(PreflightMetricsTest, FormatsEveryStageAndCounterOnOneStableLine) {
       letbe::FormatPreflightMetrics(metrics));
 }
 
+TEST(PreflightMetricsTest, FormatsControllerPreflightProgress) {
+  EXPECT_EQ("本地预检完成，控制器整轮校验中（204 段）",
+            letbe::FormatControllerPreflightStatus(204));
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {

@@ -22,4 +22,10 @@ std::string FormatPreflightMetrics(const PreflightMetrics& metrics) {
   return out.str();
 }
 
+std::string FormatControllerPreflightStatus(std::size_t segment_count) {
+  std::ostringstream out;
+  out << "本地预检完成，控制器整轮校验中（" << segment_count << " 段）";
+  return out.str();
+}
+
 }  // namespace letbe

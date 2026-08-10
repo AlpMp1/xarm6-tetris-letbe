@@ -20,5 +20,6 @@ struct PreflightMetrics {
 };
 
 std::string FormatPreflightMetrics(const PreflightMetrics& metrics);
+std::string FormatControllerPreflightStatus(std::size_t segment_count);
 
 }  // namespace letbe

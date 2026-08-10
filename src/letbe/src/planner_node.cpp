@@ -966,6 +966,12 @@ class PlannerNode {
       const ControllerMotionPlan controller_plan = BuildControllerMotionPlan(
           frozen->steps, config_.move_service, config_.j6_control,
           config_.transfer_motion);
+      const int last_step = frozen->steps.empty()
+                                ? 0
+                                : frozen->steps.back().command.step_index;
+      PublishPreflightStatus(
+          "controller_preflight", last_step,
+          FormatControllerPreflightStatus(controller_plan.segments.size()));
       const PathCheckResult check = CheckMotionCandidatePath(
           controller_plan, "full-run mixed motion path", metrics);
       if (check.ok) {
