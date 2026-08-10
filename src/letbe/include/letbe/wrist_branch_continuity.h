@@ -23,6 +23,8 @@ struct InverseJointCheck {
 using InverseJointSolver = std::function<InverseJointCheck()>;
 using ForwardPoseSolver =
     std::function<ForwardPoseCheck(const Joint6& joints)>;
+using JointCandidateValidator =
+    std::function<bool(const Joint6& joints, std::string* reason)>;
 
 struct WristBranchResult {
   bool ok = false;
@@ -42,6 +44,7 @@ WristBranchResult ResolveContinuousWristBranch(
     const Joint6& previous_joints, const Joint6& raw_joints,
     const Pose6& target_pose, double max_joint_jump_rad,
     std::size_t max_ik_attempts, const InverseJointSolver& retry_ik,
-    const ForwardPoseSolver& solve_fk);
+    const ForwardPoseSolver& solve_fk,
+    const JointCandidateValidator& validate_candidate = {});
 
 }  // namespace letbe

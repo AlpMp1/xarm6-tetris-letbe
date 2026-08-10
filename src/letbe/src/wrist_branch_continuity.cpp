@@ -94,7 +94,8 @@ WristBranchResult ResolveContinuousWristBranch(
     const Joint6& previous_joints, const Joint6& raw_joints,
     const Pose6& target_pose, double max_joint_jump_rad,
     std::size_t max_ik_attempts, const InverseJointSolver& retry_ik,
-    const ForwardPoseSolver& solve_fk) {
+    const ForwardPoseSolver& solve_fk,
+    const JointCandidateValidator& validate_candidate) {
   WristBranchResult result;
   result.joints = raw_joints;
 
@@ -110,7 +111,8 @@ WristBranchResult ResolveContinuousWristBranch(
   candidate[5] = UnwrapNear(previous_joints[5], raw_joints[5]);
   std::string last_reason;
   if (IsContinuous(previous_joints, candidate, max_joint_jump_rad,
-                   &last_reason)) {
+                   &last_reason) &&
+      (!validate_candidate || validate_candidate(candidate, &last_reason))) {
     result.joints = candidate;
     result.ok = true;
     result.reason = "IK branch is continuous";
@@ -137,6 +139,9 @@ WristBranchResult ResolveContinuousWristBranch(
     candidate[5] = UnwrapNear(previous_joints[5], retry.joints[5]);
     if (!IsContinuous(previous_joints, candidate, max_joint_jump_rad,
                       &last_reason)) {
+      continue;
+    }
+    if (validate_candidate && !validate_candidate(candidate, &last_reason)) {
       continue;
     }
     if (!VerifyForwardPose(candidate, target_pose, solve_fk, &result)) {

@@ -548,6 +548,29 @@ class PlannerNode {
             metrics->kinematic_sec += SecondsSince(fk_started);
           }
           return ForwardPoseCheck{fk.ok, fk.pose, fk.message};
+        },
+        [this](const Joint6& candidate, std::string* reason) {
+          const double center =
+              DegreesToRadians(config_.j6_control.center_deg);
+          const double distance = std::abs(candidate[5] - center);
+          const double hard_limit =
+              DegreesToRadians(config_.j6_control.hard_limit_deg);
+          if (distance >= hard_limit) {
+            if (reason != nullptr) {
+              *reason = "IK branch reaches the hard J6 limit";
+            }
+            return false;
+          }
+          const double planning_limit =
+              EffectiveJ6PlanningLimitRad(config_.j6_control);
+          if (config_.j6_control.safety_enabled &&
+              distance >= planning_limit) {
+            if (reason != nullptr) {
+              *reason = "IK branch leaves the J6 planning corridor";
+            }
+            return false;
+          }
+          return true;
         });
     if (result.repaired) {
       ROS_INFO_STREAM(

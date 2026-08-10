@@ -3,6 +3,7 @@
 #include <cmath>
 #include <limits>
 #include <string>
+#include <vector>
 
 #include "letbe/wrist_branch_continuity.h"
 
@@ -228,6 +229,91 @@ TEST(WristBranchContinuityTest, StopsAtConfiguredAttemptLimit) {
   EXPECT_EQ(3, retry_calls);
   EXPECT_NE(std::string::npos, result.reason.find("J4"));
   EXPECT_NE(std::string::npos, result.reason.find("4 attempts"));
+}
+
+TEST(WristBranchContinuityTest,
+     SkipsContinuousRetryOutsideJ6BoundaryAndFindsSafeRetry) {
+  letbe::Joint6 previous{};
+  previous[5] = Deg(32.0);
+  letbe::Joint6 raw{};
+  raw[3] = Deg(-179.0);
+  raw[5] = Deg(2.0);
+
+  letbe::Joint6 unsafe_retry{};
+  unsafe_retry[5] = Deg(-176.5);  // unwraps near 32deg to 183.5deg
+  letbe::Joint6 safe_retry{};
+  safe_retry[5] = Deg(3.0);
+  const std::vector<letbe::Joint6> retries{unsafe_retry, safe_retry};
+  int retry_calls = 0;
+  int fk_calls = 0;
+
+  const auto result = letbe::ResolveContinuousWristBranch(
+      previous, raw, letbe::Pose6{}, Deg(120.0), 3,
+      [&] {
+        const auto joints = retries.at(static_cast<std::size_t>(retry_calls));
+        ++retry_calls;
+        return letbe::InverseJointCheck{true, joints, "controller IK solved"};
+      },
+      [&](const letbe::Joint6& joints) {
+        ++fk_calls;
+        EXPECT_NEAR(Deg(3.0), joints[5], 1e-12);
+        return letbe::ForwardPoseCheck{true, letbe::Pose6{}, "FK matched"};
+      },
+      [](const letbe::Joint6& joints, std::string* reason) {
+        if (std::abs(joints[5]) < Deg(180.0)) {
+          return true;
+        }
+        if (reason != nullptr) {
+          *reason = "J6 candidate reaches hard boundary";
+        }
+        return false;
+      });
+
+  EXPECT_TRUE(result.ok) << result.reason;
+  EXPECT_TRUE(result.repaired);
+  EXPECT_EQ(2, retry_calls);
+  EXPECT_EQ(1, fk_calls);
+  EXPECT_NEAR(Deg(3.0), result.joints[5], 1e-12);
+}
+
+TEST(WristBranchContinuityTest,
+     ExhaustsRetriesWhenEveryContinuousBranchViolatesJ6Boundary) {
+  letbe::Joint6 previous{};
+  previous[5] = Deg(32.0);
+  letbe::Joint6 raw{};
+  raw[3] = Deg(-179.0);
+  raw[5] = Deg(2.0);
+  letbe::Joint6 unsafe_retry{};
+  unsafe_retry[5] = Deg(-176.5);
+  int retry_calls = 0;
+  int fk_calls = 0;
+
+  const auto result = letbe::ResolveContinuousWristBranch(
+      previous, raw, letbe::Pose6{}, Deg(120.0), 3,
+      [&] {
+        ++retry_calls;
+        return letbe::InverseJointCheck{true, unsafe_retry,
+                                        "controller IK solved"};
+      },
+      [&](const letbe::Joint6&) {
+        ++fk_calls;
+        return letbe::ForwardPoseCheck{true, letbe::Pose6{}, "FK matched"};
+      },
+      [](const letbe::Joint6& joints, std::string* reason) {
+        if (std::abs(joints[5]) < Deg(180.0)) {
+          return true;
+        }
+        if (reason != nullptr) {
+          *reason = "J6 candidate reaches hard boundary";
+        }
+        return false;
+      });
+
+  EXPECT_FALSE(result.ok);
+  EXPECT_EQ(2, retry_calls);
+  EXPECT_EQ(0, fk_calls);
+  EXPECT_NE(std::string::npos, result.reason.find("hard boundary"));
+  EXPECT_NE(std::string::npos, result.reason.find("3 attempts"));
 }
 
 TEST(WristBranchContinuityTest,
