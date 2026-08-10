@@ -51,6 +51,7 @@ include_directories(
 add_library(letbe_core
   src/adaptive_j6_path.cpp
   src/arrival_monitor.cpp
+  src/execution_approval_gate.cpp
   src/j6_run_search.cpp
   src/controller_motion_plan.cpp
   src/j6_safety_planner.cpp
@@ -469,6 +470,12 @@ if(CATKIN_ENABLE_TESTING)
                    test/test_preflight_attempt_latch.cpp)
   if(TARGET test_preflight_attempt_latch)
     target_link_libraries(test_preflight_attempt_latch letbe_core)
+  endif()
+
+  catkin_add_gtest(test_execution_approval_gate
+                   test/test_execution_approval_gate.cpp)
+  if(TARGET test_execution_approval_gate)
+    target_link_libraries(test_execution_approval_gate letbe_core)
   endif()
 
   catkin_add_gtest(test_calibration_ui_j6_controls
