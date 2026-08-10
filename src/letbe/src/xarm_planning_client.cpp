@@ -259,6 +259,54 @@ PathCheckResult XarmPlanningClient::CheckCartesianPath(
   return result;
 }
 
+PathCheckResult XarmPlanningClient::CheckMotionPath(
+    const std::vector<ControllerMotionSegment>& segments) const {
+  PathCheckResult result;
+  if (segments.empty()) {
+    result.message = "motion path must contain at least one segment";
+    return result;
+  }
+  if (!calls_.check_motion_path) {
+    result.message = "motion path transport callback is unavailable";
+    return result;
+  }
+
+  xarm_msgs::CheckMotionPath service;
+  service.request.segments.reserve(segments.size());
+  for (const ControllerMotionSegment& source : segments) {
+    if (!AllFinite(source.target) || !std::isfinite(source.speed) ||
+        !std::isfinite(source.acceleration) ||
+        !std::isfinite(source.move_time) || !std::isfinite(source.radius) ||
+        source.speed < 0.0 || source.acceleration < 0.0 ||
+        source.move_time < 0.0) {
+      result.message = "motion path contains an invalid segment";
+      return result;
+    }
+    xarm_msgs::MotionPathSegment destination;
+    destination.motion_type =
+        source.primitive == ControllerMotionPrimitive::kCartesian
+            ? xarm_msgs::MotionPathSegment::CARTESIAN
+            : xarm_msgs::MotionPathSegment::JOINT;
+    destination.target.assign(source.target.begin(), source.target.end());
+    destination.mvvelo = static_cast<float>(source.speed);
+    destination.mvacc = static_cast<float>(source.acceleration);
+    destination.mvtime = static_cast<float>(source.move_time);
+    destination.mvradii = static_cast<float>(source.radius);
+    service.request.segments.push_back(destination);
+  }
+  if (!calls_.check_motion_path(&service)) {
+    result.message = "motion path service transport failure";
+    return result;
+  }
+
+  result.controller_ret = service.response.ret;
+  result.failing_index = service.response.failing_index;
+  result.only_check_result = service.response.only_check_result;
+  result.message = service.response.message;
+  result.ok = service.response.ret == 0;
+  return result;
+}
+
 MotionResult XarmPlanningClient::MoveJoints(
     const Joint6& target, double speed_deg_s, double acc_deg_s2,
     double timeout_sec) const {

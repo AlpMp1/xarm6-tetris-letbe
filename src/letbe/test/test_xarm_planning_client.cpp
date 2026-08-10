@@ -16,6 +16,7 @@ letbe::XarmPlanningCalls BaseCalls() {
   calls.check_cartesian_path = [](xarm_msgs::CheckCartesianPath*) {
     return false;
   };
+  calls.check_motion_path = [](xarm_msgs::CheckMotionPath*) { return false; };
   calls.check_joint_path = [](xarm_msgs::CheckJointPath*) { return false; };
   calls.move_joint = [](xarm_msgs::Move*) { return false; };
   calls.read_state = [] { return letbe::RobotStateSnapshot{}; };
@@ -233,6 +234,48 @@ TEST(XarmPlanningClientTest, CartesianPathFailurePreservesOverspeedCode) {
   EXPECT_EQ(0, result.failing_index);
   EXPECT_EQ(24, result.only_check_result);
   EXPECT_EQ("speed exceeds limit", result.message);
+}
+
+TEST(XarmPlanningClientTest, MixedPathPreservesPrimitiveOrderAndParameters) {
+  auto calls = BaseCalls();
+  calls.check_motion_path = [](xarm_msgs::CheckMotionPath* service) {
+    EXPECT_EQ(3u, service->request.segments.size());
+    if (service->request.segments.size() != 3u) {
+      return false;
+    }
+    const auto& pick = service->request.segments[0];
+    EXPECT_EQ(xarm_msgs::MotionPathSegment::CARTESIAN, pick.motion_type);
+    EXPECT_EQ((std::vector<float>{300, 0, 300, 3, 0, 0}), pick.target);
+    EXPECT_FLOAT_EQ(380.0F, pick.mvvelo);
+    EXPECT_FLOAT_EQ(1100.0F, pick.mvacc);
+    EXPECT_FLOAT_EQ(20.0F, pick.mvradii);
+    const auto& transfer = service->request.segments[1];
+    EXPECT_EQ(xarm_msgs::MotionPathSegment::JOINT, transfer.motion_type);
+    EXPECT_EQ((std::vector<float>{0, 1, 2, 3, 4, 5}), transfer.target);
+    EXPECT_NEAR(kPi / 3.0, transfer.mvvelo, 1e-6);
+    EXPECT_NEAR(kPi, transfer.mvacc, 1e-6);
+    EXPECT_EQ(xarm_msgs::MotionPathSegment::CARTESIAN,
+              service->request.segments[2].motion_type);
+    service->response.ret = 0;
+    service->response.message = "valid";
+    return true;
+  };
+  const letbe::ControllerMotionSegment pick{
+      letbe::ControllerMotionPrimitive::kCartesian,
+      letbe::Pose6{300, 0, 300, 3, 0, 0}, 380, 1100, 0, 20};
+  const letbe::ControllerMotionSegment transfer{
+      letbe::ControllerMotionPrimitive::kJoint,
+      letbe::Joint6{0, 1, 2, 3, 4, 5}, kPi / 3.0, kPi, 0, 0};
+  const letbe::ControllerMotionSegment place{
+      letbe::ControllerMotionPrimitive::kCartesian,
+      letbe::Pose6{400, 0, 300, 3, 0, 0}, 380, 1100, 0, 20};
+  const letbe::XarmPlanningClient client(calls,
+                                         letbe::XarmPlanningOptions{});
+
+  const letbe::PathCheckResult result =
+      client.CheckMotionPath({pick, transfer, place});
+
+  EXPECT_TRUE(result.ok) << result.message;
 }
 
 TEST(XarmPlanningClientTest, MoveJointsConvertsConfiguredDegreesExactlyOnce) {

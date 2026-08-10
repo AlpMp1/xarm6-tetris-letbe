@@ -84,6 +84,25 @@ std::string FailureReason(std::size_t layer,
 
 }  // namespace
 
+bool FrozenStartRequiresRecheck(const Joint6& planned_start,
+                                const Joint6& live_start,
+                                double tolerance_rad) {
+  if (!FiniteJoints(planned_start) || !FiniteJoints(live_start) ||
+      !std::isfinite(tolerance_rad) || tolerance_rad <= 0.0) {
+    return true;
+  }
+  for (std::size_t joint = 0; joint < 5; ++joint) {
+    if (std::abs(live_start[joint] - planned_start[joint]) >
+        tolerance_rad) {
+      return true;
+    }
+  }
+  const double wrapped_j6_delta = std::atan2(
+      std::sin(live_start[5] - planned_start[5]),
+      std::cos(live_start[5] - planned_start[5]));
+  return std::abs(wrapped_j6_delta) > tolerance_rad;
+}
+
 FrozenJ6RunPlan SearchJ6Run(
     const Pose6& initial_pose, const Joint6& initial_joints,
     std::size_t command_count, std::size_t beam_width,

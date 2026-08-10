@@ -52,9 +52,11 @@ add_library(letbe_core
   src/adaptive_j6_path.cpp
   src/arrival_monitor.cpp
   src/j6_run_search.cpp
+  src/controller_motion_plan.cpp
   src/j6_safety_planner.cpp
   src/motion_sequence.cpp
   src/pick_place_waypoints.cpp
+  src/preflight_metrics.cpp
   src/robot_connection.cpp
   src/runtime_config.cpp
   src/runtime_status_json.cpp
@@ -325,6 +327,7 @@ if(CATKIN_ENABLE_TESTING)
       LETBE_APP_CONFIG_PATH="${CMAKE_CURRENT_SOURCE_DIR}/config/app.yaml"
       LETBE_CALIBRATION_UI_SOURCE_PATH="${CMAKE_CURRENT_SOURCE_DIR}/src/calibration_ui_node.cpp"
       LETBE_SPEED_REPORT_SOURCE_PATH="${CMAKE_CURRENT_SOURCE_DIR}/src/speed_report_compare_node.cpp"
+      LETBE_PLANNER_SOURCE_PATH="${CMAKE_CURRENT_SOURCE_DIR}/src/planner_node.cpp"
     )
   endif()
 
@@ -414,6 +417,11 @@ if(CATKIN_ENABLE_TESTING)
     target_link_libraries(test_motion_result letbe_core)
   endif()
 
+  catkin_add_gtest(test_preflight_metrics test/test_preflight_metrics.cpp)
+  if(TARGET test_preflight_metrics)
+    target_link_libraries(test_preflight_metrics letbe_core)
+  endif()
+
   catkin_add_gtest(test_arrival_monitor test/test_arrival_monitor.cpp)
   if(TARGET test_arrival_monitor)
     target_link_libraries(test_arrival_monitor letbe_core)
@@ -489,6 +497,12 @@ if(CATKIN_ENABLE_TESTING)
                    test/test_xarm_planning_client.cpp)
   if(TARGET test_xarm_planning_client)
     target_link_libraries(test_xarm_planning_client letbe_core)
+  endif()
+
+  catkin_add_gtest(test_controller_motion_plan
+                   test/test_controller_motion_plan.cpp)
+  if(TARGET test_controller_motion_plan)
+    target_link_libraries(test_controller_motion_plan letbe_core)
   endif()
 
   catkin_add_gtest(test_z_shape_reference_points test/test_z_shape_reference_points.cpp)

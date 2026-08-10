@@ -56,6 +56,22 @@ TEST(PublicRepositoryContract, DoesNotDependOnDeveloperWorkspacePath) {
   EXPECT_EQ(report.find("/home/lhy/xarm_ws"), std::string::npos);
 }
 
+TEST(PublicRepositoryContract, FullRunUsesExactMixedControllerCheck) {
+  const std::string planner = ReadFile(LETBE_PLANNER_SOURCE_PATH);
+  const std::size_t begin =
+      planner.find("PathCheckResult CheckMotionCandidatePath(");
+  ASSERT_NE(begin, std::string::npos);
+  const std::size_t end = planner.find("\n  bool ", begin + 1);
+  ASSERT_NE(end, std::string::npos);
+  const std::string function = planner.substr(begin, end - begin);
+
+  EXPECT_NE(std::string::npos, function.find("CheckMotionPath"));
+  EXPECT_EQ(std::string::npos, function.find("CheckJointPath"));
+  EXPECT_EQ(std::string::npos, function.find("CheckCartesianPath"));
+  EXPECT_NE(std::string::npos,
+            planner.find("BuildControllerMotionPlan("));
+}
+
 }  // namespace
 }  // namespace letbe
 

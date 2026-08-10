@@ -23,6 +23,8 @@ struct J6RunSearchState {
 
 struct J6RunTransition {
   RobotCommand command;
+  Joint6 planned_unwind_start_joints{};
+  Joint6 planned_start_joints{};
   Pose6 final_pose{};
   Joint6 final_joints{};
   std::vector<Joint6> checked_path;
@@ -33,6 +35,10 @@ struct J6RunTransition {
   double j6_travel_rad = 0.0;
   double joint_travel_rad = 0.0;
 };
+
+bool FrozenStartRequiresRecheck(const Joint6& planned_start,
+                                const Joint6& live_start,
+                                double tolerance_rad);
 
 struct J6RunExpansion {
   std::vector<J6RunTransition> transitions;

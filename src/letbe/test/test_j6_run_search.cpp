@@ -316,6 +316,24 @@ TEST(J6RunSearchTest, SeededCandidateGraphsKeepSuccessfulPlansFiniteAndBounded) 
   }
 }
 
+TEST(J6RunSearchTest, FrozenStartRecheckUsesToleranceAndWrappedJ6) {
+  Joint6 planned{};
+  Joint6 live{};
+  const double tolerance = 3.0 * kPi / 180.0;
+
+  live[2] = 2.0 * kPi / 180.0;
+  EXPECT_FALSE(letbe::FrozenStartRequiresRecheck(planned, live, tolerance));
+
+  live[2] = 4.0 * kPi / 180.0;
+  EXPECT_TRUE(letbe::FrozenStartRequiresRecheck(planned, live, tolerance));
+
+  planned = Joint6{};
+  live = Joint6{};
+  planned[5] = 179.0 * kPi / 180.0;
+  live[5] = -179.0 * kPi / 180.0;
+  EXPECT_FALSE(letbe::FrozenStartRequiresRecheck(planned, live, tolerance));
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
