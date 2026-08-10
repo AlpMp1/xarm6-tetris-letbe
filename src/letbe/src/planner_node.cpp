@@ -2,6 +2,8 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <chrono>
+#include <condition_variable>
 #include <exception>
 #include <fstream>
 #include <filesystem>
@@ -19,6 +21,7 @@
 #include <opencv2/imgproc.hpp>
 #include <ros/ros.h>
 #include <sensor_msgs/image_encodings.h>
+#include <std_srvs/Trigger.h>
 #include <xarm_msgs/ClearErr.h>
 #include <xarm_msgs/CheckCartesianPath.h>
 #include <xarm_msgs/CheckMotionPath.h>
@@ -34,6 +37,7 @@
 #include "letbe/Move_once.h"
 #include "letbe/adaptive_j6_path.h"
 #include "letbe/controller_motion_plan.h"
+#include "letbe/execution_approval_gate.h"
 #include "letbe/j6_run_search.h"
 #include "letbe/j6_safety_planner.h"
 #include "letbe/pick_place_waypoints.h"
@@ -315,6 +319,9 @@ class PlannerNode {
     planning_status_pub_ =
         nh_.advertise<letbe::ExecutionStatus>("/letbe/planning_status", 10,
                                               true);
+    authorize_execution_server_ = nh_.advertiseService(
+        "/letbe/authorize_execution",
+        &PlannerNode::AuthorizeExecution, this);
     state_sub_ = nh_.subscribe(config_.move_service.pose_topic, 20,
                                &PlannerNode::StateCallback, this);
 
@@ -428,6 +435,22 @@ class PlannerNode {
   }
 
  private:
+  bool AuthorizeExecution(std_srvs::Trigger::Request&,
+                          std_srvs::Trigger::Response& response) {
+    const ExecutionAuthorizationResult result =
+        execution_approval_gate_.TryAuthorize();
+    response.success = result.accepted;
+    response.message = result.message;
+    if (!result.accepted) {
+      return true;
+    }
+
+    PublishPreflightStatus("execution_authorized", 0,
+                           "已收到开始执行授权，正在复核机械臂状态");
+    approval_cv_.notify_all();
+    return true;
+  }
+
   void StateCallback(const xarm_msgs::RobotMsg::ConstPtr& msg) {
     if (msg->pose.size() < 6 || msg->angle.size() < 6) {
       return;
@@ -1388,6 +1411,9 @@ class PlannerNode {
     if (!preflight_attempt_latch_.TryBegin()) {
       return;
     }
+    execution_approval_gate_.Begin(ManualExecutionApprovalRequired(
+        config_.execution.dry_run, config_.j6_control,
+        config_.transfer_motion));
 
     if (config_.execution.go_home_after_analysis && !CallGoHome("after analysis")) {
       return;
@@ -1407,6 +1433,47 @@ class PlannerNode {
       return;
     }
     PublishPreflightSuccess(frozen);
+
+    execution_approval_gate_.MarkPreflightComplete();
+    if (execution_approval_gate_.awaiting()) {
+      const int last_step = frozen.steps.empty()
+                                ? 0
+                                : frozen.steps.back().command.step_index;
+      PublishPreflightStatus(
+          "awaiting_execution", last_step,
+          "整轮预检已通过，请在前端点击“开始执行”");
+      ROS_WARN("full-run preflight passed; waiting for explicit execution authorization");
+      std::unique_lock<std::mutex> lock(approval_wait_mutex_);
+      while (ros::ok() && !execution_approval_gate_.authorized()) {
+        approval_cv_.wait_for(lock, std::chrono::seconds(1));
+      }
+      if (!ros::ok()) {
+        ROS_WARN("execution authorization wait cancelled during shutdown");
+        return;
+      }
+      lock.unlock();
+
+      std::string state_error;
+      if (!ValidatePlanningState(ReadState(), &state_error)) {
+        preflight_attempt_latch_.MarkFailed();
+        PublishPreflightStatus(
+            "preflight_failed", last_step,
+            "开始执行前机械臂状态复核失败：" + state_error,
+            "EXECUTION_STATE_REVALIDATION_FAILED");
+        ROS_ERROR_STREAM("execution authorization rejected by live state revalidation: "
+                         << state_error);
+        return;
+      }
+    }
+    if (!execution_approval_gate_.ConsumeReady()) {
+      preflight_attempt_latch_.MarkFailed();
+      PublishPreflightStatus(
+          "preflight_failed", 0,
+          "执行授权状态无效，本轮已安全停止",
+          "EXECUTION_AUTHORIZATION_INVALID");
+      ROS_ERROR("execution approval could not be consumed");
+      return;
+    }
 
     StartTimingReport(advanced_stage, result);
     for (const J6RunTransition& step : frozen.steps) {
@@ -2173,6 +2240,7 @@ class PlannerNode {
   image_transport::Subscriber image_sub_;
   image_transport::Publisher annotated_pub_;
   ros::Publisher planning_status_pub_;
+  ros::ServiceServer authorize_execution_server_;
   ros::ServiceClient move_once_client_;
   ros::ServiceClient prepare_move_client_;
   ros::ServiceClient go_home_client_;
@@ -2198,6 +2266,9 @@ class PlannerNode {
   std::vector<PieceColor> advanced_color_order_;
   std::atomic_bool running_{false};
   PreflightAttemptLatch preflight_attempt_latch_;
+  ExecutionApprovalGate execution_approval_gate_;
+  std::mutex approval_wait_mutex_;
+  std::condition_variable approval_cv_;
   bool run_completed_ = false;
   bool vision_window_created_ = false;
   bool vision_window_closed_ = false;
