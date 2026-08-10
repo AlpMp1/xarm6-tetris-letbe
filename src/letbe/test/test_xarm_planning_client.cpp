@@ -13,6 +13,9 @@ letbe::XarmPlanningCalls BaseCalls() {
   letbe::XarmPlanningCalls calls;
   calls.solve_ik = [](xarm_msgs::SolveIK*) { return false; };
   calls.solve_fk = [](xarm_msgs::SolveFK*) { return false; };
+  calls.check_cartesian_path = [](xarm_msgs::CheckCartesianPath*) {
+    return false;
+  };
   calls.check_joint_path = [](xarm_msgs::CheckJointPath*) { return false; };
   calls.move_joint = [](xarm_msgs::Move*) { return false; };
   calls.read_state = [] { return letbe::RobotStateSnapshot{}; };
@@ -180,6 +183,56 @@ TEST(XarmPlanningClientTest, PathFailurePreservesControllerDetails) {
   EXPECT_EQ(2, result.failing_index);
   EXPECT_EQ(6, result.only_check_result);
   EXPECT_EQ("overspeed", result.message);
+}
+
+TEST(XarmPlanningClientTest, CartesianPathRoutesPosesAndMotionParameters) {
+  auto calls = BaseCalls();
+  const std::vector<letbe::Pose6> poses{
+      letbe::Pose6{100, 200, 300, 1, 2, 3},
+      letbe::Pose6{400, 500, 600, 4, 5, 6}};
+  calls.check_cartesian_path = [&poses](xarm_msgs::CheckCartesianPath* service) {
+    const std::vector<float> expected{
+        100, 200, 300, 1, 2, 3, 400, 500, 600, 4, 5, 6};
+    EXPECT_EQ(expected, service->request.poses);
+    EXPECT_FLOAT_EQ(380.0F, service->request.mvvelo);
+    EXPECT_FLOAT_EQ(1100.0F, service->request.mvacc);
+    EXPECT_FLOAT_EQ(0.25F, service->request.mvtime);
+    EXPECT_FLOAT_EQ(20.0F, service->request.mvradii);
+    service->response.ret = 0;
+    service->response.message = "valid";
+    service->response.failing_index = -1;
+    return true;
+  };
+  const letbe::XarmPlanningClient client(calls,
+                                         letbe::XarmPlanningOptions{});
+
+  const letbe::PathCheckResult result =
+      client.CheckCartesianPath(poses, 380.0, 1100.0, 0.25, 20.0);
+
+  EXPECT_TRUE(result.ok) << result.message;
+  EXPECT_EQ("valid", result.message);
+}
+
+TEST(XarmPlanningClientTest, CartesianPathFailurePreservesOverspeedCode) {
+  auto calls = BaseCalls();
+  calls.check_cartesian_path = [](xarm_msgs::CheckCartesianPath* service) {
+    service->response.ret = 1;
+    service->response.failing_index = 0;
+    service->response.only_check_result = 24;
+    service->response.message = "speed exceeds limit";
+    return true;
+  };
+  const letbe::XarmPlanningClient client(calls,
+                                         letbe::XarmPlanningOptions{});
+
+  const letbe::PathCheckResult result = client.CheckCartesianPath(
+      {letbe::Pose6{}}, 380.0, 1100.0, 0.0, 20.0);
+
+  EXPECT_FALSE(result.ok);
+  EXPECT_EQ(1, result.controller_ret);
+  EXPECT_EQ(0, result.failing_index);
+  EXPECT_EQ(24, result.only_check_result);
+  EXPECT_EQ("speed exceeds limit", result.message);
 }
 
 TEST(XarmPlanningClientTest, MoveJointsConvertsConfiguredDegreesExactlyOnce) {

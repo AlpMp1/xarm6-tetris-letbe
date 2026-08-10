@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 
+#include <xarm_msgs/CheckCartesianPath.h>
 #include <xarm_msgs/CheckJointPath.h>
 #include <xarm_msgs/Move.h>
 #include <xarm_msgs/SolveFK.h>
@@ -43,6 +44,7 @@ struct PathCheckResult {
 struct XarmPlanningCalls {
   std::function<bool(xarm_msgs::SolveIK*)> solve_ik;
   std::function<bool(xarm_msgs::SolveFK*)> solve_fk;
+  std::function<bool(xarm_msgs::CheckCartesianPath*)> check_cartesian_path;
   std::function<bool(xarm_msgs::CheckJointPath*)> check_joint_path;
   std::function<bool(xarm_msgs::Move*)> move_joint;
   std::function<RobotStateSnapshot()> read_state;
@@ -65,6 +67,11 @@ class XarmPlanningClient {
 
   IkResult SolvePose(const Pose6& pose) const;
   FkResult SolveJoints(const Joint6& joints) const;
+  PathCheckResult CheckCartesianPath(const std::vector<Pose6>& poses,
+                                    double speed_mm_s,
+                                    double acc_mm_s2,
+                                    double move_time_sec,
+                                    double radius_mm) const;
   PathCheckResult CheckJointPath(const std::vector<Joint6>& waypoints,
                                  double speed_rad_s,
                                  double acc_rad_s2) const;

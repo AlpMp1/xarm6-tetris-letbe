@@ -211,6 +211,54 @@ PathCheckResult XarmPlanningClient::CheckJointPath(
   return result;
 }
 
+PathCheckResult XarmPlanningClient::CheckCartesianPath(
+    const std::vector<Pose6>& poses, double speed_mm_s,
+    double acc_mm_s2, double move_time_sec, double radius_mm) const {
+  PathCheckResult result;
+  if (poses.empty()) {
+    result.message = "cartesian path must contain at least one pose";
+    return result;
+  }
+  if (!std::isfinite(speed_mm_s) || !std::isfinite(acc_mm_s2) ||
+      !std::isfinite(move_time_sec) || !std::isfinite(radius_mm) ||
+      speed_mm_s < 0.0 || acc_mm_s2 < 0.0 || move_time_sec < 0.0) {
+    result.message = "cartesian path motion parameters are invalid";
+    return result;
+  }
+  for (const Pose6& pose : poses) {
+    if (!AllFinite(pose)) {
+      result.message = "cartesian path contains a non-finite pose";
+      return result;
+    }
+  }
+  if (!calls_.check_cartesian_path) {
+    result.message = "cartesian path transport callback is unavailable";
+    return result;
+  }
+
+  xarm_msgs::CheckCartesianPath service;
+  service.request.mvvelo = static_cast<float>(speed_mm_s);
+  service.request.mvacc = static_cast<float>(acc_mm_s2);
+  service.request.mvtime = static_cast<float>(move_time_sec);
+  service.request.mvradii = static_cast<float>(radius_mm);
+  service.request.poses.reserve(poses.size() * 6);
+  for (const Pose6& pose : poses) {
+    service.request.poses.insert(service.request.poses.end(),
+                                 pose.begin(), pose.end());
+  }
+  if (!calls_.check_cartesian_path(&service)) {
+    result.message = "cartesian path service transport failure";
+    return result;
+  }
+
+  result.controller_ret = service.response.ret;
+  result.failing_index = service.response.failing_index;
+  result.only_check_result = service.response.only_check_result;
+  result.message = service.response.message;
+  result.ok = service.response.ret == 0;
+  return result;
+}
+
 MotionResult XarmPlanningClient::MoveJoints(
     const Joint6& target, double speed_deg_s, double acc_deg_s2,
     double timeout_sec) const {
