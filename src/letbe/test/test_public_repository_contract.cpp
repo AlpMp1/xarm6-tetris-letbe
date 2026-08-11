@@ -43,6 +43,7 @@ TEST(PublicRepositoryContract, ShipsWithSafeRuntimeDefaults) {
             std::string::npos);
   EXPECT_NE(config.find("preparation_ik_attempts: 3"), std::string::npos);
   EXPECT_NE(config.find("joint_speed_deg_s: 80.0"), std::string::npos);
+  EXPECT_NE(config.find("blend_radius_mm: 10.0"), std::string::npos);
   EXPECT_NE(config.find("max_j6_jump_deg: 180.0"), std::string::npos);
   EXPECT_EQ(Count(config, "stable_green_enabled:"), 1U);
 }
@@ -77,8 +78,9 @@ TEST(PublicRepositoryContract, FullRunUsesBoundedTransferAndRuntimeFallback) {
   EXPECT_NE(move_service.find("CheckJointPath("), std::string::npos);
   EXPECT_NE(move_service.find("{before.joints, target}"),
             std::string::npos);
-  EXPECT_NE(move_service.find("MovePose(cartesian_target, false)"),
+  EXPECT_NE(move_service.find("MoveCartesianToCartesianBlend("),
             std::string::npos);
+  EXPECT_NE(move_service.find("move_jointb"), std::string::npos);
 }
 
 }  // namespace

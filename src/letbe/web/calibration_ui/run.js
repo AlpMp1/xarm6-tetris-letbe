@@ -18,7 +18,7 @@ const numericFieldBounds = Object.freeze({
   "transfer_motion/preparation_ik_attempts": [1, 5],
   "transfer_motion/joint_speed_deg_s": [0.01, 120],
   "transfer_motion/joint_acc_deg_s2": [0.01, 10000],
-  "transfer_motion/joint_tolerance_deg": [0.01, 5],
+  "transfer_motion/blend_radius_mm": [0, 25],
   "transfer_motion/timeout_sec": [0.1, 300],
   "transfer_motion/max_other_joint_jump_deg": [0.01, 360],
   "transfer_motion/max_j6_jump_deg": [0.01, 180],
@@ -194,7 +194,7 @@ function updateTransferControls() {
     "transfer_motion/preparation_ik_attempts",
     "transfer_motion/joint_speed_deg_s",
     "transfer_motion/joint_acc_deg_s2",
-    "transfer_motion/joint_tolerance_deg",
+    "transfer_motion/blend_radius_mm",
     "transfer_motion/timeout_sec",
     "transfer_motion/max_other_joint_jump_deg",
     "transfer_motion/max_j6_jump_deg",
@@ -557,7 +557,6 @@ function validateRunParams(params, options = {}) {
   [
     ["transfer_motion/joint_speed_deg_s", "关节转运速度"],
     ["transfer_motion/joint_acc_deg_s2", "关节转运加速度"],
-    ["transfer_motion/joint_tolerance_deg", "关节转运容差"],
     ["transfer_motion/timeout_sec", "关节转运超时"],
     ["transfer_motion/max_other_joint_jump_deg", "J1–J5 最大跳变"],
     ["transfer_motion/max_j6_jump_deg", "J6 最大跳变"],
@@ -568,6 +567,11 @@ function validateRunParams(params, options = {}) {
   });
   if (numberParam(params, "transfer_motion/joint_speed_deg_s", "关节转运速度") > 120) {
     throw new Error("关节转运速度不能超过 120°/s");
+  }
+  const blendRadius = numberParam(
+    params, "transfer_motion/blend_radius_mm", "关节—直线融合半径");
+  if (blendRadius < 0 || blendRadius > 25) {
+    throw new Error("关节—直线融合半径必须在 0–25 mm 之间");
   }
   if (numberParam(params, "transfer_motion/max_j6_jump_deg", "J6 最大跳变") > 180) {
     throw new Error("J6 最大跳变不能超过 180°");

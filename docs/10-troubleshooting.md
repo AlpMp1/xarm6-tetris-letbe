@@ -52,7 +52,7 @@ roslaunch letbe calibration_ui.launch
 
 查看每步 `transfer_mode`：
 
-- `joint_ik` 才表示该步走了关节转运；
+- `joint_blended` 才表示该步走了关节高位与放置下降融合轨迹；
 - `cartesian_fallback` 表示走原笛卡尔段。
 
 常见回退原因：端点 IK 为空、FK 不一致、抬升后反馈过期、机械臂非空闲、关节跳变过大、
@@ -82,18 +82,18 @@ rossrv show xarm_msgs/CheckJointPath
 
 ## 8. 关节命令发出后停住
 
-若 `transfer_mode=joint_ik` 且错误发生在 `move_joint` 提交后，程序不会改发笛卡尔轨迹，
+若 `transfer_mode=joint_blended` 且错误发生在 `move_jointb` 被接受后，程序不会改发笛卡尔轨迹，
 因为此时方块正在被吸住且机械臂可能已离开起点。页面应显示 `carrying=true` 并保持吸盘。
 执行器会请求 `/xarm/set_state=4`。日志出现 `controller stop state accepted` 表示控制器接受了停止请求；出现 `STOP REQUEST FAILED` 时不能依赖软件停机，应立即人工急停。之后先确认方块和机械臂位置，再清错或移动。
 
 ## 9. J6 仍慢
 
-确认实际模式是 `joint_ik`，并记录 `transfer_motion_sec`。如果是 `cartesian_fallback`，提高
-关节速度没有作用。如果已经是 `joint_ik`，整段速度仍由六关节中耗时最长者、控制器限速、
+确认实际模式是 `joint_blended`，并记录 `transfer_motion_sec`。如果是 `cartesian_fallback`，提高
+关节速度没有作用。如果已经是 `joint_blended`，整段速度仍由六关节中耗时最长者、控制器限速、
 加速度和到位稳定样本共同决定；J6 不是独立时间项。
 
-逐级比较 40、60、80°/s，保持同一摆放和其他配置不变。120°/s 是配置上限，不是推荐
-起点。
+默认为 80°/s。首次空载验收仍建议从 40°/s 开始，再逐级比较 60、80°/s，保持同一摆放和
+其他配置不变。120°/s 是配置上限，不是推荐起点。
 
 ## 10. 视觉识别不稳定
 

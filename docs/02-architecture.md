@@ -62,7 +62,8 @@ calibration_ui_node
 - 在抓取抬升到安全高度后读取实时六关节状态；
 - 有候选时按实时总关节行程排序，检查 J1–J5/J6 跳变，再调用控制器
   `/xarm/check_joint_path`；
-- 检查通过才提交 `/xarm/move_joint`，六关节在同一条关节命令中并行运动；
+- 检查通过才连续排队 `/xarm/move_jointb` 高位关节转运和 `/xarm/move_lineb`
+  放置下降，只在最终接触点等待停稳；
 - 候选、反馈或检查在关节命令发出前失败时，当前步骤自动使用原笛卡尔高位段；
 - 关节命令一旦发出后再失败，立即停止后续动作并保持吸盘，避免持物状态下盲目回退；
 - 所有运动都通过新鲜反馈、控制器错误、姿态/关节容差和超时判断完成。
@@ -78,7 +79,7 @@ calibration_ui_node
 | 状态发布 | `/letbe/execution_status` | 步骤、运动段、持物和转运模式 |
 | 业务服务 | `/letbe/move_once` | 单块抓放 |
 | 业务服务 | `/letbe/authorize_execution` | 高位转运开启时的一次执行授权 |
-| xArm 运动 | `/xarm/move_lineb`、`/xarm/move_joint` | 笛卡尔段与关节转运 |
+| xArm 运动 | `/xarm/move_lineb`、`/xarm/move_jointb` | 笛卡尔融合段与关节融合转运 |
 | xArm 运动学 | `/xarm/solve_ik`、`/xarm/solve_fk` | 转运端点候选准备 |
 | xArm 路径检查 | `/xarm/check_joint_path` | 从实时关节状态到候选目标的只检查 |
 | 吸盘 | `/xarm/set_controller_dout` | 控制吸盘数字输出 |
@@ -92,8 +93,8 @@ calibration_ui_node
 3. `dry_run=true` 只输出识别、策略和坐标，不控制机械臂；
 4. 实机且转运关闭：不做 IK 准备、不等待“开始执行”，直接走原笛卡尔流程；
 5. 实机且转运开启：有限端点 IK/FK 准备完成后，页面按钮变为“开始执行”；
-6. 每一步依次执行接近、下降、吸取、抬升、转运、下降、释放、撤离；
-7. 每步转运在实时状态下决定 `joint_ik` 或 `cartesian_fallback`；
+6. 每一步依次执行接近、下降、吸取、抬升、融合转运至接触点、释放、撤离；
+7. 每步转运在实时状态下决定 `joint_blended` 或 `cartesian_fallback`；
 8. 任一已发出运动命令的失败都会停止后续步骤，并在页面显示段名和错误码。
 
 ## 6. 源码导航

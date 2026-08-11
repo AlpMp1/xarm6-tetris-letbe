@@ -23,12 +23,14 @@ TEST(CalibrationUiTransferControlsTest, ExposesOneSwitchAndSevenParameters) {
            "transfer_motion/preparation_ik_attempts",
            "transfer_motion/joint_speed_deg_s",
            "transfer_motion/joint_acc_deg_s2",
-           "transfer_motion/joint_tolerance_deg",
+           "transfer_motion/blend_radius_mm",
            "transfer_motion/timeout_sec",
            "transfer_motion/max_other_joint_jump_deg",
            "transfer_motion/max_j6_jump_deg"}) {
     ExpectContains(source, path);
   }
+  EXPECT_EQ(source.find("transfer_motion/joint_tolerance_deg"),
+            std::string::npos);
   EXPECT_EQ(source.find("j6_control/"), std::string::npos);
 }
 

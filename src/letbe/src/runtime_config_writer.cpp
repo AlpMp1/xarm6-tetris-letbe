@@ -148,6 +148,14 @@ bool ValidateValue(const std::string& path,
     }
     return false;
   }
+  if (path == "transfer_motion/blend_radius_mm" &&
+      (!std::isfinite(value.double_value) || value.double_value < 0.0 ||
+       value.double_value > 25.0)) {
+    if (error != nullptr) {
+      *error = "transfer_motion/blend_radius_mm must be in [0,25]";
+    }
+    return false;
+  }
   if (path == "transfer_motion/max_j6_jump_deg" &&
       (!std::isfinite(value.double_value) || value.double_value <= 0.0 ||
        value.double_value > 180.0)) {
@@ -361,7 +369,7 @@ const std::map<std::string, ValueType>& AllowedTypes() {
       {"transfer_motion/preparation_ik_attempts", ValueType::kInt},
       {"transfer_motion/joint_speed_deg_s", ValueType::kDouble},
       {"transfer_motion/joint_acc_deg_s2", ValueType::kDouble},
-      {"transfer_motion/joint_tolerance_deg", ValueType::kDouble},
+      {"transfer_motion/blend_radius_mm", ValueType::kDouble},
       {"transfer_motion/timeout_sec", ValueType::kDouble},
       {"transfer_motion/max_other_joint_jump_deg", ValueType::kDouble},
       {"transfer_motion/max_j6_jump_deg", ValueType::kDouble},

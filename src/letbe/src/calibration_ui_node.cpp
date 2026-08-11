@@ -2601,7 +2601,7 @@ class CalibrationUiNode {
     if (path == "transfer_motion/preparation_ik_attempts") return std::to_string(transfer.preparation_ik_attempts);
     if (path == "transfer_motion/joint_speed_deg_s") return NumJson(transfer.joint_speed_deg_s);
     if (path == "transfer_motion/joint_acc_deg_s2") return NumJson(transfer.joint_acc_deg_s2);
-    if (path == "transfer_motion/joint_tolerance_deg") return NumJson(transfer.joint_tolerance_deg);
+    if (path == "transfer_motion/blend_radius_mm") return NumJson(transfer.blend_radius_mm);
     if (path == "transfer_motion/timeout_sec") return NumJson(transfer.timeout_sec);
     if (path == "transfer_motion/max_other_joint_jump_deg") return NumJson(transfer.max_other_joint_jump_deg);
     if (path == "transfer_motion/max_j6_jump_deg") return NumJson(transfer.max_j6_jump_deg);
@@ -2690,8 +2690,8 @@ class CalibrationUiNode {
         {"高位关节转运", "transfer_motion/preparation_ik_attempts", "每步 IK 尝试次数", "范围 1–5；候选为空时该步自动回退笛卡尔。", {}},
         {"高位关节转运", "transfer_motion/joint_speed_deg_s", "关节转运速度", "六关节并行运动速度，范围大于 0 且不超过 120 度/秒。", {}},
         {"高位关节转运", "transfer_motion/joint_acc_deg_s2", "关节转运加速度", "单位度/秒²；先按空载阶梯验证。", {}},
-        {"高位关节转运", "transfer_motion/joint_tolerance_deg", "关节到位容差", "全部六个关节连续稳定到位才算完成。", {}},
-        {"高位关节转运", "transfer_motion/timeout_sec", "关节转运超时", "超时后持物停机并保持吸盘开启。", {}},
+        {"高位关节转运", "transfer_motion/blend_radius_mm", "关节—直线融合半径", "范围 0–25 毫米，默认 10；最终接触点始终按 0 半径精确停住。", {}},
+        {"高位关节转运", "transfer_motion/timeout_sec", "融合转运超时", "从高位关节转运到最终接触的总超时；超时后持物停机并保持吸盘开启。", {}},
         {"高位关节转运", "transfer_motion/max_other_joint_jump_deg", "J1–J5 最大跳变", "相对抬升后实时状态的单关节最大变化。", {}},
         {"高位关节转运", "transfer_motion/max_j6_jump_deg", "J6 最大跳变", "范围不超过 180 度；优先选择最接近实时 J6 的等价表示。", {}},
         {"运动执行", "execution/standby_pose", "拍照位姿", "回到拍照位姿按钮使用这一组 x,y,z,roll,pitch,yaw。", {}},

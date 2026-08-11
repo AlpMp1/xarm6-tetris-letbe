@@ -51,7 +51,7 @@ transfer_motion:
   preparation_ik_attempts: 3
   joint_speed_deg_s: 80.0
   joint_acc_deg_s2: 180.0
-  joint_tolerance_deg: 2.0
+  blend_radius_mm: 10.0
   timeout_sec: 12.0
   max_other_joint_jump_deg: 120.0
   max_j6_jump_deg: 180.0
@@ -63,8 +63,8 @@ transfer_motion:
 - `preparation_ik_attempts`：每个放置上方端点的 IK 尝试数，允许 1–5；
 - `joint_speed_deg_s`：关节命令速度，上限 120°/s；
 - `joint_acc_deg_s2`：关节命令加速度；
-- `joint_tolerance_deg`：六关节到位容差，范围 `0 < value <= 5`；即使角度进入容差，控制器未进入空闲态也不会判定到位；
-- `timeout_sec`：关节转运到位超时；
+- `blend_radius_mm`：关节高位目标衔接放置下降的融合半径，范围 0–25 mm；最终接触点固定为 0 半径精确停位；
+- `timeout_sec`：从关节高位转运开始到最终接触点停稳的总超时；
 - `max_other_joint_jump_deg`：相对抬升后实时状态，J1–J5 各自允许的最大变化；
 - `max_j6_jump_deg`：J6 单次最大变化，上限 180°，用于防止选到不必要的整圈表示。
 

@@ -17,6 +17,7 @@ struct ArrivalTarget {
   double position_tolerance_mm = 1.0;
   double orientation_tolerance_rad = 0.02;
   double joint_tolerance_rad = 0.02;
+  bool require_idle = false;
 
   static ArrivalTarget Cartesian(const Pose6& pose);
   static ArrivalTarget Joint(const Joint6& joints);

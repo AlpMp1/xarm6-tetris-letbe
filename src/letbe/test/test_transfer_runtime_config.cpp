@@ -19,7 +19,7 @@ TEST(TransferRuntimeConfigTest, UsesBoundedFastTransferDefaults) {
   EXPECT_EQ(config.transfer_motion.preparation_ik_attempts, 3);
   EXPECT_DOUBLE_EQ(config.transfer_motion.joint_speed_deg_s, 80.0);
   EXPECT_DOUBLE_EQ(config.transfer_motion.joint_acc_deg_s2, 180.0);
-  EXPECT_DOUBLE_EQ(config.transfer_motion.joint_tolerance_deg, 2.0);
+  EXPECT_DOUBLE_EQ(config.transfer_motion.blend_radius_mm, 10.0);
   EXPECT_DOUBLE_EQ(config.transfer_motion.timeout_sec, 12.0);
   EXPECT_DOUBLE_EQ(config.transfer_motion.max_other_joint_jump_deg, 120.0);
   EXPECT_DOUBLE_EQ(config.transfer_motion.max_j6_jump_deg, 180.0);
@@ -49,10 +49,23 @@ TEST(TransferRuntimeConfigTest, AcceptsMaximumTransferSpeed) {
   EXPECT_TRUE(letbe::ValidateRuntimeConfig(config, &error)) << error;
 }
 
-TEST(TransferRuntimeConfigTest, RejectsUnsafeJointArrivalTolerance) {
-  letbe::AppConfig config;
-  config.transfer_motion.joint_tolerance_deg = 5.1;
-  ExpectInvalid(config, "transfer_motion/joint_tolerance_deg");
+TEST(TransferRuntimeConfigTest, AcceptsBlendRadiusBoundary) {
+  for (const double radius : {0.0, 25.0}) {
+    letbe::AppConfig config;
+    config.transfer_motion.blend_radius_mm = radius;
+    std::string error;
+    EXPECT_TRUE(letbe::ValidateRuntimeConfig(config, &error)) << error;
+  }
+}
+
+TEST(TransferRuntimeConfigTest, RejectsBlendRadiusOutsideZeroToTwentyFive) {
+  letbe::AppConfig negative;
+  negative.transfer_motion.blend_radius_mm = -0.1;
+  ExpectInvalid(negative, "transfer_motion/blend_radius_mm");
+
+  letbe::AppConfig too_large;
+  too_large.transfer_motion.blend_radius_mm = 25.1;
+  ExpectInvalid(too_large, "transfer_motion/blend_radius_mm");
 }
 
 TEST(TransferRuntimeConfigTest, RejectsJ6JumpAboveHalfTurn) {

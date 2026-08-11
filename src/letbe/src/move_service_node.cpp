@@ -87,8 +87,8 @@ class MoveServiceNode {
     move_lineb_client_ =
         nh_.serviceClient<xarm_msgs::Move>(
             config_.move_service.move_lineb_service);
-    move_joint_client_ = nh_.serviceClient<xarm_msgs::Move>(
-        RobotServiceName(config_.robot.ros_namespace, "move_joint"));
+    move_joint_blended_client_ = nh_.serviceClient<xarm_msgs::Move>(
+        RobotServiceName(config_.robot.ros_namespace, "move_jointb"));
     check_joint_path_client_ = nh_.serviceClient<xarm_msgs::CheckJointPath>(
         RobotServiceName(config_.robot.ros_namespace, "check_joint_path"));
     set_state_client_ = nh_.serviceClient<xarm_msgs::SetInt16>(
@@ -104,9 +104,13 @@ class MoveServiceNode {
                                     &MoveServiceNode::HandleMove, this);
 
     XarmPlanningCalls planning_calls;
-    planning_calls.move_joint = [this](xarm_msgs::Move* service) {
+    planning_calls.move_joint_blended = [this](xarm_msgs::Move* service) {
       SetDriverWait(false);
-      return service != nullptr && move_joint_client_.call(*service);
+      return service != nullptr && move_joint_blended_client_.call(*service);
+    };
+    planning_calls.move_line_blended = [this](xarm_msgs::Move* service) {
+      SetDriverWait(false);
+      return service != nullptr && move_lineb_client_.call(*service);
     };
     planning_calls.check_joint_path = [this](
                                               xarm_msgs::CheckJointPath* service) {
@@ -134,11 +138,10 @@ class MoveServiceNode {
     planning_calls.sleep_sec = [](double seconds) {
       ros::WallDuration(seconds).sleep();
     };
+    planning_calls.keep_running = [] { return ros::ok(); };
     XarmPlanningOptions planning_options;
     planning_options.feedback_timeout_sec =
         config_.move_service.feedback_timeout_sec;
-    planning_options.joint_tolerance_rad =
-        config_.transfer_motion.joint_tolerance_deg * kPi / 180.0;
     planning_client_ = std::make_unique<XarmPlanningClient>(
         std::move(planning_calls), planning_options);
 
@@ -214,38 +217,67 @@ class MoveServiceNode {
     MotionCallbacks callbacks;
     callbacks.move_pose =
         [this](const Pose6& pose, bool wait) { return MovePose(pose, wait); };
-    callbacks.move_transfer = [this, &res](
+    callbacks.move_transfer_to_contact = [this, &res](
                                   const std::vector<Joint6>& candidates,
-                                  const Pose6& cartesian_target) {
+                                  const Pose6& approach_target,
+                                  const Pose6& contact_target) {
       const RobotStateSnapshot before = ReadState();
       const ros::WallTime started = ros::WallTime::now();
+      if (!planning_client_) {
+        const MotionResult unavailable = FailedResult(
+            MotionErrorCode::kInvalidTarget,
+            "blended planning client is unavailable", 0, before);
+        return TransferMotionResult{unavailable, "cartesian_fallback"};
+      }
+      const auto make_parameters = [this](double radius_mm,
+                                          double timeout_sec) {
+        BlendedMotionParameters parameters;
+        parameters.joint_speed_deg_s =
+            config_.transfer_motion.joint_speed_deg_s;
+        parameters.joint_acc_deg_s2 =
+            config_.transfer_motion.joint_acc_deg_s2;
+        parameters.cartesian_speed_mm_s =
+            config_.move_service.move_mvvelo;
+        parameters.cartesian_acc_mm_s2 = config_.move_service.move_mvacc;
+        parameters.first_radius_mm = radius_mm;
+        parameters.timeout_sec = timeout_sec;
+        parameters.position_tolerance_mm =
+            config_.move_service.wait_position_tolerance_mm;
+        return parameters;
+      };
+      const auto cartesian_fallback = [&]() {
+        res.transfer_mode = "cartesian_fallback";
+        return planning_client_->MoveCartesianToCartesianBlend(
+            approach_target, contact_target,
+            make_parameters(config_.move_service.move_mvradii,
+                            config_.move_service.wait_timeout_sec));
+      };
       if (!JointTransferRequested(config_.transfer_motion.enabled,
                                   candidates.size())) {
         if (!candidates.empty()) {
           ROS_WARN("joint candidates ignored because high joint transfer is disabled");
         }
-        res.transfer_mode = "cartesian_fallback";
-        return TransferMotionResult{MovePose(cartesian_target, false),
-                                    res.transfer_mode};
+        const MotionResult fallback = cartesian_fallback();
+        return TransferMotionResult{fallback, res.transfer_mode};
       }
       std::string live_state_reason;
       const bool live_state_usable = JointSelectionStateIsUsable(
           before, started.toSec(), config_.move_service.feedback_timeout_sec,
           &live_state_reason);
-      if (!planning_client_ || !live_state_usable) {
+      if (!live_state_usable) {
         if (!live_state_usable) {
           ROS_WARN_STREAM("joint transfer skipped before motion: "
                           << live_state_reason
                           << "; using Cartesian fallback");
         }
-        res.transfer_mode = "cartesian_fallback";
-        return TransferMotionResult{MovePose(cartesian_target, false),
-                                    res.transfer_mode};
+        const MotionResult fallback = cartesian_fallback();
+        return TransferMotionResult{fallback, res.transfer_mode};
       }
       const LiveJointSelection selection = SelectLiveJointCandidate(
           before.joints, candidates, config_.transfer_motion);
       MotionResult result;
-      bool joint_command_submitted = false;
+      bool joint_blend_completed = false;
+      bool unsafe_submission_failure = false;
       const double speed_rad_s =
           config_.transfer_motion.joint_speed_deg_s * kPi / 180.0;
       const double acceleration_rad_s2 =
@@ -268,17 +300,37 @@ class MoveServiceNode {
           }
           continue;
         }
-        joint_command_submitted = true;
-        res.transfer_mode = "joint_ik";
-        result = planning_client_->MoveJoints(
-            target, config_.transfer_motion.joint_speed_deg_s,
-            config_.transfer_motion.joint_acc_deg_s2,
-            config_.transfer_motion.timeout_sec);
-        break;
+        ROS_INFO_STREAM(
+            "joint blended transfer selected: candidate=" << candidate_index
+            << ", joint_speed_deg_s="
+            << config_.transfer_motion.joint_speed_deg_s
+            << ", joint_acc_deg_s2="
+            << config_.transfer_motion.joint_acc_deg_s2
+            << ", blend_radius_mm="
+            << config_.transfer_motion.blend_radius_mm);
+        const BlendedExecutionResult execution =
+            planning_client_->MoveJointToCartesianBlend(
+                target, contact_target,
+                make_parameters(config_.transfer_motion.blend_radius_mm,
+                                config_.transfer_motion.timeout_sec));
+        result = execution.motion;
+        if (result.ok) {
+          joint_blend_completed = true;
+          res.transfer_mode = "joint_blended";
+          break;
+        }
+        if (!execution.safe_to_fallback) {
+          unsafe_submission_failure = true;
+          res.transfer_mode = "joint_blended";
+          break;
+        }
+        ROS_WARN_STREAM(
+            "move_jointb rejected candidate before acceptance: candidate="
+            << candidate_index << ", message=" << result.message
+            << "; trying another candidate or Cartesian fallback");
       }
-      if (!joint_command_submitted) {
-        res.transfer_mode = "cartesian_fallback";
-        result = MovePose(cartesian_target, false);
+      if (!joint_blend_completed && !unsafe_submission_failure) {
+        result = cartesian_fallback();
       }
       const RobotStateSnapshot after = result.final_state.available
                                            ? result.final_state
@@ -583,7 +635,7 @@ class MoveServiceNode {
   ros::Publisher execution_status_pub_;
   ros::ServiceServer service_;
   ros::ServiceClient move_lineb_client_;
-  ros::ServiceClient move_joint_client_;
+  ros::ServiceClient move_joint_blended_client_;
   ros::ServiceClient check_joint_path_client_;
   ros::ServiceClient set_state_client_;
   ros::ServiceClient go_home_client_;

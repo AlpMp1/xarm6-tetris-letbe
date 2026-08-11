@@ -54,7 +54,8 @@ TEST(MotionSequenceTest, TransportFailureStopsBeforeSuction) {
     ++pose_calls;
     return Failure(MotionErrorCode::kTransport);
   };
-  callbacks.move_transfer = [](const std::vector<Joint6>&, const Pose6&) {
+  callbacks.move_transfer_to_contact =
+      [](const std::vector<Joint6>&, const Pose6&, const Pose6&) {
     return TransferSuccess();
   };
   callbacks.set_suction = [&](bool) {
@@ -81,7 +82,8 @@ TEST(MotionSequenceTest, ControllerRejectionStopsAtFailedSegment) {
                ? Failure(MotionErrorCode::kControllerRejected, 9)
                : Success();
   };
-  callbacks.move_transfer = [](const std::vector<Joint6>&, const Pose6&) {
+  callbacks.move_transfer_to_contact =
+      [](const std::vector<Joint6>&, const Pose6&, const Pose6&) {
     return TransferSuccess();
   };
   callbacks.set_suction = [&](bool) {
@@ -106,7 +108,8 @@ TEST(MotionSequenceTest, ArrivalTimeoutStopsBeforeSuction) {
     ++pose_calls;
     return pose_calls == 2 ? Failure(MotionErrorCode::kTimeout) : Success();
   };
-  callbacks.move_transfer = [](const std::vector<Joint6>&, const Pose6&) {
+  callbacks.move_transfer_to_contact =
+      [](const std::vector<Joint6>&, const Pose6&, const Pose6&) {
     return TransferSuccess();
   };
   callbacks.set_suction = [&](bool) {
@@ -130,7 +133,8 @@ TEST(MotionSequenceTest, FailureWhileCarryingKeepsSuctionOnAndStopsMotion) {
     ++pose_calls;
     return pose_calls == 3 ? Failure(MotionErrorCode::kRobotError) : Success();
   };
-  callbacks.move_transfer = [](const std::vector<Joint6>&, const Pose6&) {
+  callbacks.move_transfer_to_contact =
+      [](const std::vector<Joint6>&, const Pose6&, const Pose6&) {
     return TransferSuccess();
   };
   callbacks.set_suction = [&](bool enabled) {
@@ -147,7 +151,7 @@ TEST(MotionSequenceTest, FailureWhileCarryingKeepsSuctionOnAndStopsMotion) {
   EXPECT_NE(result.message.find("carrying=true"), std::string::npos);
 }
 
-TEST(MotionSequenceTest, UsesOnlyTheFourRequiredCartesianWaitBoundaries) {
+TEST(MotionSequenceTest, TransferTransactionOwnsApproachAndContact) {
   PreparedPickPlaceStep step = ExampleStep();
   step.transfer_joint_candidates.clear();
   std::vector<std::string> operations;
@@ -157,11 +161,13 @@ TEST(MotionSequenceTest, UsesOnlyTheFourRequiredCartesianWaitBoundaries) {
                          (wait ? ":wait" : ":queue"));
     return Success();
   };
-  callbacks.move_transfer = [&](const std::vector<Joint6>& candidates,
-                                const Pose6& pose) {
+  callbacks.move_transfer_to_contact =
+      [&](const std::vector<Joint6>& candidates, const Pose6& approach,
+          const Pose6& contact) {
     EXPECT_TRUE(candidates.empty());
-    operations.push_back("pose" + std::to_string(static_cast<int>(pose[0])) +
-                         ":queue");
+    operations.push_back(
+        "transfer" + std::to_string(static_cast<int>(approach[0])) + "->" +
+        std::to_string(static_cast<int>(contact[0])));
     return TransferSuccess();
   };
   callbacks.set_suction = [&](bool enabled) {
@@ -176,8 +182,8 @@ TEST(MotionSequenceTest, UsesOnlyTheFourRequiredCartesianWaitBoundaries) {
   EXPECT_EQ(operations,
             std::vector<std::string>({"pose0:queue", "pose1:wait",
                                       "suction:on", "pose2:wait",
-                                      "pose3:queue", "pose4:wait",
-                                      "suction:off", "pose5:wait"}));
+                                      "transfer3->4", "suction:off",
+                                      "pose5:wait"}));
 }
 
 TEST(MotionSequenceTest, JointTransferReplacesCartesianTransferApproach) {
@@ -189,11 +195,14 @@ TEST(MotionSequenceTest, JointTransferReplacesCartesianTransferApproach) {
                          (wait ? ":wait" : ":queue"));
     return Success();
   };
-  callbacks.move_transfer = [&](const std::vector<Joint6>& candidates,
-                                const Pose6&) {
+  callbacks.move_transfer_to_contact =
+      [&](const std::vector<Joint6>& candidates, const Pose6& approach,
+          const Pose6& contact) {
     operations.push_back("joint");
     EXPECT_EQ(candidates, step.transfer_joint_candidates);
-    return TransferSuccess("joint_ik");
+    EXPECT_EQ(3.0, approach[0]);
+    EXPECT_EQ(4.0, contact[0]);
+    return TransferSuccess("joint_blended");
   };
   callbacks.set_suction = [&](bool enabled) {
     operations.push_back(enabled ? "suction:on" : "suction:off");
@@ -206,8 +215,7 @@ TEST(MotionSequenceTest, JointTransferReplacesCartesianTransferApproach) {
   EXPECT_EQ(operations,
             std::vector<std::string>({"pose0:queue", "pose1:wait",
                                       "suction:on", "pose2:wait", "joint",
-                                      "pose4:wait", "suction:off",
-                                      "pose5:wait"}));
+                                      "suction:off", "pose5:wait"}));
 }
 
 TEST(MotionSequenceTest, JointTransferFailureKeepsSuctionAndNeverDescends) {
@@ -218,10 +226,11 @@ TEST(MotionSequenceTest, JointTransferFailureKeepsSuctionAndNeverDescends) {
     operations.push_back("pose" + std::to_string(static_cast<int>(pose[0])));
     return Success();
   };
-  callbacks.move_transfer = [&](const std::vector<Joint6>&, const Pose6&) {
+  callbacks.move_transfer_to_contact =
+      [&](const std::vector<Joint6>&, const Pose6&, const Pose6&) {
     operations.push_back("joint:failed");
     return TransferMotionResult{
-        Failure(MotionErrorCode::kControllerRejected, 17), "joint_ik"};
+        Failure(MotionErrorCode::kControllerRejected, 17), "joint_blended"};
   };
   callbacks.set_suction = [&](bool enabled) {
     operations.push_back(enabled ? "suction:on" : "suction:off");
@@ -243,7 +252,8 @@ TEST(MotionSequenceTest, ReportsBothSidesOfEverySuccessfulSegment) {
   std::vector<std::string> events;
   MotionCallbacks callbacks;
   callbacks.move_pose = [](const Pose6&, bool) { return Success(); };
-  callbacks.move_transfer = [](const std::vector<Joint6>&, const Pose6&) {
+  callbacks.move_transfer_to_contact =
+      [](const std::vector<Joint6>&, const Pose6&, const Pose6&) {
     return TransferSuccess();
   };
   callbacks.set_suction = [](bool) { return Success(); };
@@ -261,9 +271,8 @@ TEST(MotionSequenceTest, ReportsBothSidesOfEverySuccessfulSegment) {
                 "pick_contact:start:empty", "pick_contact:complete:empty",
                 "suction_on:start:empty", "suction_on:complete:carrying",
                 "pick_lift:start:carrying", "pick_lift:complete:carrying",
-                "transfer:start:carrying", "transfer:complete:carrying",
-                "place_contact:start:carrying",
-                "place_contact:complete:carrying",
+                "transfer_to_contact:start:carrying",
+                "transfer_to_contact:complete:carrying",
                 "suction_off:start:carrying", "suction_off:complete:empty",
                 "place_lift:start:empty", "place_lift:complete:empty"}));
 }

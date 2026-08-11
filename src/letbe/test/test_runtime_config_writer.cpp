@@ -155,7 +155,7 @@ transfer_motion:
   preparation_ik_attempts: 3
   joint_speed_deg_s: 80.0
   joint_acc_deg_s2: 180.0
-  joint_tolerance_deg: 2.0
+  blend_radius_mm: 10.0
   timeout_sec: 12.0
   max_other_joint_jump_deg: 120.0
   max_j6_jump_deg: 180.0
@@ -486,7 +486,7 @@ TEST(RuntimeConfigWriterTest, WritesEveryTransferAndConnectionPath) {
       {"transfer_motion/preparation_ik_attempts", IntValue(4)},
       {"transfer_motion/joint_speed_deg_s", DoubleValue(80.0)},
       {"transfer_motion/joint_acc_deg_s2", DoubleValue(210.0)},
-      {"transfer_motion/joint_tolerance_deg", DoubleValue(1.5)},
+      {"transfer_motion/blend_radius_mm", DoubleValue(12.0)},
       {"transfer_motion/timeout_sec", DoubleValue(10.0)},
       {"transfer_motion/max_other_joint_jump_deg", DoubleValue(100.0)},
       {"transfer_motion/max_j6_jump_deg", DoubleValue(170.0)},
@@ -501,6 +501,7 @@ TEST(RuntimeConfigWriterTest, WritesEveryTransferAndConnectionPath) {
   EXPECT_NE(text.find("  connect_timeout_sec: 16"), std::string::npos);
   EXPECT_NE(text.find("  feedback_timeout_sec: 0.8"), std::string::npos);
   EXPECT_NE(text.find("  preparation_ik_attempts: 4"), std::string::npos);
+  EXPECT_DOUBLE_EQ(ParseScalarAfter(text, "  blend_radius_mm: "), 12.0);
   EXPECT_DOUBLE_EQ(
       ParseScalarAfter(text, "  max_other_joint_jump_deg: "), 100.0);
   EXPECT_DOUBLE_EQ(ParseScalarAfter(text, "  max_j6_jump_deg: "), 170.0);
@@ -510,6 +511,8 @@ TEST(RuntimeConfigWriterTest, RejectsUnsafeTransferLimitsWithoutMutatingFile) {
   const std::vector<ConfigPatch> invalid_patches = {
       {"transfer_motion/preparation_ik_attempts", IntValue(6)},
       {"transfer_motion/joint_speed_deg_s", DoubleValue(120.1)},
+      {"transfer_motion/blend_radius_mm", DoubleValue(-0.1)},
+      {"transfer_motion/blend_radius_mm", DoubleValue(25.1)},
       {"transfer_motion/max_j6_jump_deg", DoubleValue(180.1)},
   };
 

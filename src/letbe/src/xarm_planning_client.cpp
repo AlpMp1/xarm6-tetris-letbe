@@ -157,86 +157,218 @@ PathCheckResult XarmPlanningClient::CheckJointPath(
   return result;
 }
 
-MotionResult XarmPlanningClient::MoveJoints(
-    const Joint6& target, double speed_deg_s, double acc_deg_s2,
-    double timeout_sec) const {
+namespace {
+
+bool ValidBlendParameters(const BlendedMotionParameters& parameters) {
+  return std::isfinite(parameters.joint_speed_deg_s) &&
+         parameters.joint_speed_deg_s > 0.0 &&
+         std::isfinite(parameters.joint_acc_deg_s2) &&
+         parameters.joint_acc_deg_s2 > 0.0 &&
+         std::isfinite(parameters.cartesian_speed_mm_s) &&
+         parameters.cartesian_speed_mm_s > 0.0 &&
+         std::isfinite(parameters.cartesian_acc_mm_s2) &&
+         parameters.cartesian_acc_mm_s2 > 0.0 &&
+         std::isfinite(parameters.first_radius_mm) &&
+         parameters.first_radius_mm >= 0.0 &&
+         std::isfinite(parameters.timeout_sec) &&
+         parameters.timeout_sec > 0.0 &&
+         std::isfinite(parameters.position_tolerance_mm) &&
+         parameters.position_tolerance_mm > 0.0;
+}
+
+xarm_msgs::Move CartesianRequest(const Pose6& target,
+                                 const BlendedMotionParameters& parameters,
+                                 double radius_mm) {
+  xarm_msgs::Move service;
+  service.request.pose.assign(target.begin(), target.end());
+  service.request.mvvelo =
+      static_cast<float>(parameters.cartesian_speed_mm_s);
+  service.request.mvacc =
+      static_cast<float>(parameters.cartesian_acc_mm_s2);
+  service.request.mvtime = 0.0F;
+  service.request.mvradii = static_cast<float>(radius_mm);
+  return service;
+}
+
+}  // namespace
+
+BlendedExecutionResult XarmPlanningClient::MoveJointToCartesianBlend(
+    const Joint6& joint_target, const Pose6& contact_target,
+    const BlendedMotionParameters& parameters) const {
+  BlendedExecutionResult execution;
   const RobotStateSnapshot initial_state =
       calls_.read_state ? calls_.read_state() : RobotStateSnapshot{};
-  if (!AllFinite(target) || !std::isfinite(speed_deg_s) ||
-      !std::isfinite(acc_deg_s2) || !std::isfinite(timeout_sec) ||
-      speed_deg_s <= 0.0 || acc_deg_s2 <= 0.0 || timeout_sec <= 0.0) {
-    return Failure(MotionErrorCode::kInvalidTarget,
-                   "joint target, speed, acceleration or timeout is invalid",
-                   0, initial_state);
+  if (!AllFinite(joint_target) || !AllFinite(contact_target) ||
+      !ValidBlendParameters(parameters)) {
+    execution.motion = Failure(
+        MotionErrorCode::kInvalidTarget,
+        "blended joint/contact target or parameters are invalid", 0,
+        initial_state);
+    execution.safe_to_fallback = true;
+    return execution;
   }
   if (!std::isfinite(options_.feedback_timeout_sec) ||
-      !std::isfinite(options_.joint_tolerance_rad) ||
       !std::isfinite(options_.poll_interval_sec) ||
       options_.feedback_timeout_sec <= 0.0 ||
-      options_.joint_tolerance_rad <= 0.0 ||
       options_.poll_interval_sec <= 0.0 || options_.stable_samples <= 0 ||
-      !calls_.move_joint || !calls_.stop_motion || !calls_.read_state ||
-      !calls_.now_sec || !calls_.sleep_sec) {
-    return Failure(MotionErrorCode::kInvalidTarget,
-                   "joint motion adapter is not fully configured", 0,
-                   initial_state);
+      !calls_.move_joint_blended || !calls_.move_line_blended ||
+      !calls_.stop_motion || !calls_.read_state || !calls_.now_sec ||
+      !calls_.sleep_sec || !calls_.keep_running) {
+    execution.motion = Failure(MotionErrorCode::kInvalidTarget,
+                               "blended motion adapter is not fully configured",
+                               0, initial_state);
+    execution.safe_to_fallback = true;
+    return execution;
   }
 
   const double command_started_at = calls_.now_sec();
   if (!std::isfinite(command_started_at)) {
-    return Failure(MotionErrorCode::kUnsafeState,
-                   "joint motion clock is invalid", 0, initial_state);
+    execution.motion = Failure(MotionErrorCode::kUnsafeState,
+                               "blended motion clock is invalid", 0,
+                               initial_state);
+    execution.safe_to_fallback = true;
+    return execution;
   }
 
-  xarm_msgs::Move service;
-  service.request.pose.assign(target.begin(), target.end());
-  service.request.mvvelo = static_cast<float>(speed_deg_s * kPi / 180.0);
-  service.request.mvacc = static_cast<float>(acc_deg_s2 * kPi / 180.0);
-  service.request.mvtime = 0.0;
-  service.request.mvradii = 0.0;
-  if (!calls_.move_joint(&service)) {
-    return StopAfterJointFailure(Failure(
+  xarm_msgs::Move joint_service;
+  joint_service.request.pose.assign(joint_target.begin(), joint_target.end());
+  joint_service.request.mvvelo = static_cast<float>(
+      parameters.joint_speed_deg_s * kPi / 180.0);
+  joint_service.request.mvacc = static_cast<float>(
+      parameters.joint_acc_deg_s2 * kPi / 180.0);
+  joint_service.request.mvtime = 0.0F;
+  joint_service.request.mvradii =
+      static_cast<float>(parameters.first_radius_mm);
+  if (!calls_.move_joint_blended(&joint_service)) {
+    execution.motion = StopAfterSubmittedFailure(Failure(
         MotionErrorCode::kTransport,
-        "move_joint service transport failure; submission state unknown", 0,
+        "move_jointb transport failure; submission state unknown", 0,
+        calls_.read_state()));
+    return execution;
+  }
+  if (joint_service.response.ret != 0) {
+    execution.motion = Failure(MotionErrorCode::kControllerRejected,
+                               joint_service.response.message,
+                               joint_service.response.ret,
+                               calls_.read_state());
+    execution.safe_to_fallback = true;
+    return execution;
+  }
+
+  xarm_msgs::Move contact_service =
+      CartesianRequest(contact_target, parameters, 0.0);
+  if (!calls_.move_line_blended(&contact_service)) {
+    execution.motion = StopAfterSubmittedFailure(Failure(
+        MotionErrorCode::kTransport,
+        "move_lineb contact transport failure after move_jointb acceptance",
+        0, calls_.read_state()));
+    return execution;
+  }
+  if (contact_service.response.ret != 0) {
+    execution.motion = StopAfterSubmittedFailure(Failure(
+        MotionErrorCode::kControllerRejected, contact_service.response.message,
+        contact_service.response.ret, calls_.read_state()));
+    return execution;
+  }
+
+  execution.motion = WaitForCartesianTarget(contact_target, parameters,
+                                             command_started_at);
+  if (!execution.motion.ok) {
+    execution.motion = StopAfterSubmittedFailure(execution.motion);
+  }
+  return execution;
+}
+
+MotionResult XarmPlanningClient::MoveCartesianToCartesianBlend(
+    const Pose6& approach_target, const Pose6& contact_target,
+    const BlendedMotionParameters& parameters) const {
+  const RobotStateSnapshot initial_state =
+      calls_.read_state ? calls_.read_state() : RobotStateSnapshot{};
+  if (!AllFinite(approach_target) || !AllFinite(contact_target) ||
+      !ValidBlendParameters(parameters) || !calls_.move_line_blended ||
+      !calls_.stop_motion || !calls_.read_state || !calls_.now_sec ||
+      !calls_.sleep_sec || !calls_.keep_running) {
+    return Failure(MotionErrorCode::kInvalidTarget,
+                   "Cartesian blend targets or adapter are invalid", 0,
+                   initial_state);
+  }
+  const double command_started_at = calls_.now_sec();
+  if (!std::isfinite(command_started_at)) {
+    return Failure(MotionErrorCode::kUnsafeState,
+                   "Cartesian blend clock is invalid", 0, initial_state);
+  }
+
+  xarm_msgs::Move approach_service =
+      CartesianRequest(approach_target, parameters, parameters.first_radius_mm);
+  if (!calls_.move_line_blended(&approach_service)) {
+    return StopAfterSubmittedFailure(Failure(
+        MotionErrorCode::kTransport,
+        "move_lineb approach transport failure; submission state unknown", 0,
         calls_.read_state()));
   }
-  if (service.response.ret != 0) {
-    return StopAfterJointFailure(Failure(
-        MotionErrorCode::kControllerRejected, service.response.message,
-        service.response.ret, calls_.read_state()));
+  if (approach_service.response.ret != 0) {
+    return Failure(MotionErrorCode::kControllerRejected,
+                   approach_service.response.message,
+                   approach_service.response.ret, calls_.read_state());
   }
 
-  ArrivalTarget arrival_target = ArrivalTarget::Joint(target);
-  arrival_target.joint_tolerance_rad = options_.joint_tolerance_rad;
+  xarm_msgs::Move contact_service =
+      CartesianRequest(contact_target, parameters, 0.0);
+  if (!calls_.move_line_blended(&contact_service)) {
+    return StopAfterSubmittedFailure(Failure(
+        MotionErrorCode::kTransport,
+        "move_lineb contact transport failure after approach acceptance", 0,
+        calls_.read_state()));
+  }
+  if (contact_service.response.ret != 0) {
+    return StopAfterSubmittedFailure(Failure(
+        MotionErrorCode::kControllerRejected, contact_service.response.message,
+        contact_service.response.ret, calls_.read_state()));
+  }
+
+  MotionResult result =
+      WaitForCartesianTarget(contact_target, parameters, command_started_at);
+  return result.ok ? result : StopAfterSubmittedFailure(result);
+}
+
+MotionResult XarmPlanningClient::WaitForCartesianTarget(
+    const Pose6& target, const BlendedMotionParameters& parameters,
+    double command_started_at) const {
+  ArrivalTarget arrival_target = ArrivalTarget::Cartesian(target);
+  arrival_target.position_tolerance_mm = parameters.position_tolerance_mm;
+  arrival_target.require_idle = true;
   ArrivalLimits limits;
-  limits.deadline_sec = command_started_at + timeout_sec;
+  limits.deadline_sec = command_started_at + parameters.timeout_sec;
   limits.feedback_timeout_sec = options_.feedback_timeout_sec;
   limits.feedback_after_sec = command_started_at;
   limits.stable_samples = options_.stable_samples;
   ArrivalMonitor monitor(arrival_target, limits);
 
   const std::size_t max_observations = static_cast<std::size_t>(
-      std::ceil(timeout_sec / options_.poll_interval_sec)) + 2;
+      std::ceil(parameters.timeout_sec / options_.poll_interval_sec)) + 2;
   for (std::size_t observation_index = 0;
        observation_index < max_observations; ++observation_index) {
+    if (!calls_.keep_running()) {
+      return Failure(MotionErrorCode::kUnsafeState,
+                     "ROS stopped while waiting for blended motion", 0,
+                     calls_.read_state());
+    }
     const RobotStateSnapshot state = calls_.read_state();
     const ArrivalObservation observation =
         monitor.Observe(state, calls_.now_sec());
     if (observation.state != WaitState::kWaiting) {
-      return observation.state == WaitState::kArrived
-                 ? observation.result
-                 : StopAfterJointFailure(observation.result);
+      return observation.result;
     }
     calls_.sleep_sec(options_.poll_interval_sec);
   }
 
-  return StopAfterJointFailure(Failure(
+  return Failure(
       MotionErrorCode::kTimeout,
-      "joint motion did not reach its target before timeout", 0,
-      calls_.read_state()));
+      "blended motion did not reach final contact before timeout", 0,
+      calls_.read_state());
 }
 
-MotionResult XarmPlanningClient::StopAfterJointFailure(
+MotionResult XarmPlanningClient::StopAfterSubmittedFailure(
     MotionResult failure) const {
   const bool stop_accepted = calls_.stop_motion && calls_.stop_motion();
   failure.message += stop_accepted

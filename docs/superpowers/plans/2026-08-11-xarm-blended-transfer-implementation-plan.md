@@ -16,7 +16,7 @@
 - A failure before any command submission may fall back; a failure after the first accepted command must STOP and preserve suction.
 - Disabled mode must not call `move_jointb` and must keep immediate execution authorization behavior.
 - Do not change vision, calibration, strategy, target geometry, or suction timing.
-- Preserve the operator's uncommitted 60 deg/s local value in `config/app.yaml`.
+- Normalize `config/app.yaml` to the confirmed 80 deg/s default.
 
 ---
 
@@ -29,7 +29,7 @@
 
 **Interfaces:**
 - Consumes: `Joint6`, `Pose6`, `RobotStateSnapshot`, xArm `Move` service callbacks.
-- Produces: `MotionResult MoveJointToCartesianBlend(const Joint6&, const Pose6&, const BlendedMotionParameters&) const` and `MotionResult MoveCartesianToCartesianBlend(const Pose6&, const Pose6&, const CartesianBlendParameters&) const`.
+- Produces: `BlendedExecutionResult MoveJointToCartesianBlend(const Joint6&, const Pose6&, const BlendedMotionParameters&) const` and `MotionResult MoveCartesianToCartesianBlend(const Pose6&, const Pose6&, const BlendedMotionParameters&) const`.
 
 - [ ] Write failing tests proving joint request conversion, command order, configured first radius, zero final radius, and final-pose arrival.
 - [ ] Run `catkin_make run_tests_letbe_gtest_test_xarm_planning_client` and confirm the new API is absent.
@@ -81,9 +81,9 @@
 - [ ] Update tests first to require `blend_radius_mm`, reject values below 0 or above 25, and reject the removed UI field.
 - [ ] Run focused config/UI tests and confirm expected failures.
 - [ ] Implement config structure, ROS loading, validation, persistence allowlist, UI JSON serialization, field metadata, dependency disabling, and JavaScript range checks.
-- [ ] Update `app.yaml` comments and field list while preserving its local `joint_speed_deg_s: 60` value.
+- [ ] Update `app.yaml` comments and field list with the confirmed `joint_speed_deg_s: 80` default.
 - [ ] Run focused config/UI tests and confirm they pass.
-- [ ] Commit configuration and UI changes without overwriting the operator's speed choice.
+- [ ] Commit the confirmed configuration and UI changes.
 
 ### Task 4: ROS executor integration and observability
 
@@ -104,5 +104,5 @@
 - [ ] Record mode, reason, speed, acceleration, radius, timing, and J6 endpoints without claiming high-waypoint arrival.
 - [ ] Update operator documentation and staged real-machine test instructions.
 - [ ] Run focused tests, then `catkin_make -DCATKIN_ENABLE_TESTING=ON`, `catkin_make run_tests`, and inspect test results.
-- [ ] Run `git diff --check` and verify only the operator's intended local speed value remains uncommitted from before this feature.
+- [ ] Run `git diff --check` and verify the worktree contains no unrelated changes.
 - [ ] Commit the ROS integration and documentation after full verification.

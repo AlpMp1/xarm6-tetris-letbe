@@ -17,8 +17,9 @@ struct TransferMotionResult {
   std::string mode = "cartesian_fallback";
 };
 
-using MoveTransferFn = std::function<TransferMotionResult(
-    const std::vector<Joint6>& candidates, const Pose6& cartesian_target)>;
+using MoveTransferToContactFn = std::function<TransferMotionResult(
+    const std::vector<Joint6>& candidates, const Pose6& approach_target,
+    const Pose6& contact_target)>;
 
 enum class SegmentPhase {
   kStarted,
@@ -43,7 +44,7 @@ struct PreparedPickPlaceStep {
 
 struct MotionCallbacks {
   MovePoseFn move_pose;
-  MoveTransferFn move_transfer;
+  MoveTransferToContactFn move_transfer_to_contact;
   SetSuctionFn set_suction;
   ReportSegmentFn report_segment;
 };

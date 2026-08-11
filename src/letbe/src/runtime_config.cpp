@@ -980,8 +980,8 @@ bool ValidateRuntimeConfig(const AppConfig& config, std::string* error) {
                 "transfer_motion/joint_speed_deg_s") ||
       !positive(transfer.joint_acc_deg_s2,
                 "transfer_motion/joint_acc_deg_s2") ||
-      !positive(transfer.joint_tolerance_deg,
-                "transfer_motion/joint_tolerance_deg") ||
+      !non_negative(transfer.blend_radius_mm,
+                    "transfer_motion/blend_radius_mm") ||
       !positive(transfer.timeout_sec,
                 "transfer_motion/timeout_sec") ||
       !positive(transfer.max_other_joint_jump_deg,
@@ -993,8 +993,8 @@ bool ValidateRuntimeConfig(const AppConfig& config, std::string* error) {
   if (transfer.joint_speed_deg_s > 120.0) {
     return fail("transfer_motion/joint_speed_deg_s", "must be <= 120");
   }
-  if (transfer.joint_tolerance_deg > 5.0) {
-    return fail("transfer_motion/joint_tolerance_deg", "must be <= 5");
+  if (transfer.blend_radius_mm > 25.0) {
+    return fail("transfer_motion/blend_radius_mm", "must be <= 25");
   }
   if (transfer.max_j6_jump_deg > 180.0) {
     return fail("transfer_motion/max_j6_jump_deg", "must be <= 180");
@@ -1386,9 +1386,9 @@ bool LoadConfig(ros::NodeHandle& private_nh, AppConfig* config, std::string* err
   private_nh.param("transfer_motion/joint_acc_deg_s2",
                    config->transfer_motion.joint_acc_deg_s2,
                    config->transfer_motion.joint_acc_deg_s2);
-  private_nh.param("transfer_motion/joint_tolerance_deg",
-                   config->transfer_motion.joint_tolerance_deg,
-                   config->transfer_motion.joint_tolerance_deg);
+  private_nh.param("transfer_motion/blend_radius_mm",
+                   config->transfer_motion.blend_radius_mm,
+                   config->transfer_motion.blend_radius_mm);
   private_nh.param("transfer_motion/timeout_sec",
                    config->transfer_motion.timeout_sec,
                    config->transfer_motion.timeout_sec);

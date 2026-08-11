@@ -81,9 +81,9 @@ roslaunch letbe vision_only.launch
 每一级记录：提交哈希、配置备份、设备/工装状态、成功率、最大偏差、J6 最大值、错误码和
 真实耗时。
 
-对 joint_ik 或速度改动，必须至少对比：
+对 `joint_blended` 或速度改动，必须至少对比：
 
-- `transfer_mode` 是否真实为 `joint_ik`；
+- `transfer_mode` 是否真实为 `joint_blended`；
 - `transfer_motion_sec` 与整轮耗时；
 - 最大 J6、单步 J6 变化和笛卡尔回退次数；
 - 控制器拒绝、超时、振动、线缆和吸盘负载。
@@ -91,14 +91,14 @@ roslaunch letbe vision_only.launch
 高位关节转运的真机顺序固定为：
 
 1. 确认 `/xarm/solve_ik`、`/xarm/solve_fk`、`/xarm/check_joint_path` 和
-   `/xarm/move_joint`、`/xarm/set_state` 存在；
+   `/xarm/move_jointb`、`/xarm/move_lineb`、`/xarm/set_state` 存在；
 2. 总开关关闭跑基线，确认 Enter 后无 IK 准备、无授权等待；
 3. 总开关开启、吸盘关闭、40°/s，确认有限准备后按钮可授权；
-4. 空载执行少量步骤，核对 `joint_ik` 与 `cartesian_fallback` 都能完成正确的高位段；
+4. 空载执行少量步骤，核对 `joint_blended` 与 `cartesian_fallback` 都能到达最终接触点；
 5. 以 60、80°/s 阶梯验证，再带块执行少量步骤；
 6. 完整 34 步后更换多组随机摆放，记录准备时间、回退、最大单步 J6 和整轮耗时。
 
-低速空载阶段还要分别注入路径检查不可用、`move_joint` 拒绝、反馈中断和到位超时；确认
+低速空载阶段还要分别注入路径检查不可用、`move_jointb` 拒绝、反馈中断和到位超时；确认
 命令提交前故障会走笛卡尔回退，命令可能提交后的故障会请求 `set_state=4`，并且吸盘输出
 不会被自动关闭。
 

@@ -247,7 +247,7 @@ struct TransferMotionConfig {
   int preparation_ik_attempts = 3;
   double joint_speed_deg_s = 80.0;
   double joint_acc_deg_s2 = 180.0;
-  double joint_tolerance_deg = 2.0;
+  double blend_radius_mm = 10.0;
   double timeout_sec = 12.0;
   double max_other_joint_jump_deg = 120.0;
   double max_j6_jump_deg = 180.0;

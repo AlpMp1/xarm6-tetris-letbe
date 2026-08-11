@@ -14,11 +14,13 @@ letbe::XarmPlanningCalls BaseCalls() {
   calls.solve_ik = [](xarm_msgs::SolveIK*) { return false; };
   calls.solve_fk = [](xarm_msgs::SolveFK*) { return false; };
   calls.check_joint_path = [](xarm_msgs::CheckJointPath*) { return false; };
-  calls.move_joint = [](xarm_msgs::Move*) { return false; };
+  calls.move_joint_blended = [](xarm_msgs::Move*) { return false; };
+  calls.move_line_blended = [](xarm_msgs::Move*) { return false; };
   calls.stop_motion = [] { return true; };
   calls.read_state = [] { return letbe::RobotStateSnapshot{}; };
   calls.now_sec = [] { return 0.0; };
   calls.sleep_sec = [](double) {};
+  calls.keep_running = [] { return true; };
   return calls;
 }
 
@@ -207,20 +209,30 @@ TEST(XarmPlanningClientTest, JointPathSendsLiveStartAndTargetInOrder) {
   EXPECT_TRUE(result.ok) << result.message;
 }
 
-TEST(XarmPlanningClientTest, MoveJointsConvertsConfiguredDegreesExactlyOnce) {
+TEST(XarmPlanningClientTest,
+     JointBlendQueuesJointThenExactCartesianContactAndWaitsForContact) {
   auto calls = BaseCalls();
-  xarm_msgs::Move captured;
-  calls.move_joint = [&captured](xarm_msgs::Move* service) {
-    captured.request = service->request;
+  std::vector<std::string> order;
+  xarm_msgs::Move joint_request;
+  xarm_msgs::Move contact_request;
+  calls.move_joint_blended = [&](xarm_msgs::Move* service) {
+    order.push_back("joint");
+    joint_request.request = service->request;
     service->response.ret = 0;
-    service->response.message = "accepted";
+    return true;
+  };
+  calls.move_line_blended = [&](xarm_msgs::Move* service) {
+    order.push_back("contact");
+    contact_request.request = service->request;
+    service->response.ret = 0;
     return true;
   };
 
-  letbe::Joint6 target{0.1, -0.2, 0.3, -0.4, 0.5, -0.6};
+  const letbe::Joint6 target{0.1, -0.2, 0.3, -0.4, 0.5, -0.6};
+  const letbe::Pose6 contact{401.0, 102.0, 83.0, 3.14, 0.0, -0.6};
   letbe::RobotStateSnapshot state;
   state.available = true;
-  state.joints = target;
+  state.pose = contact;
   state.received_at_sec = 10.1;
   state.state = 2;
   calls.read_state = [state] { return state; };
@@ -230,59 +242,119 @@ TEST(XarmPlanningClientTest, MoveJointsConvertsConfiguredDegreesExactlyOnce) {
   letbe::XarmPlanningOptions options;
   options.stable_samples = 1;
   letbe::XarmPlanningClient client(calls, options);
-  const letbe::MotionResult result =
-      client.MoveJoints(target, 60.0, 180.0, 2.0);
+  letbe::BlendedMotionParameters parameters;
+  parameters.joint_speed_deg_s = 80.0;
+  parameters.joint_acc_deg_s2 = 180.0;
+  parameters.cartesian_speed_mm_s = 380.0;
+  parameters.cartesian_acc_mm_s2 = 1100.0;
+  parameters.first_radius_mm = 10.0;
+  parameters.timeout_sec = 2.0;
+  parameters.position_tolerance_mm = 1.0;
+  const letbe::BlendedExecutionResult result =
+      client.MoveJointToCartesianBlend(target, contact, parameters);
 
-  EXPECT_TRUE(result.ok) << result.message;
-  ASSERT_EQ(6u, captured.request.pose.size());
+  EXPECT_TRUE(result.motion.ok) << result.motion.message;
+  EXPECT_EQ((std::vector<std::string>{"joint", "contact"}), order);
+  ASSERT_EQ(6u, joint_request.request.pose.size());
   for (std::size_t index = 0; index < target.size(); ++index) {
-    EXPECT_NEAR(target[index], captured.request.pose[index], 1e-6);
+    EXPECT_NEAR(target[index], joint_request.request.pose[index], 1e-6);
   }
-  EXPECT_NEAR(kPi / 3.0, captured.request.mvvelo, 1e-6);
-  EXPECT_NEAR(kPi, captured.request.mvacc, 1e-6);
+  EXPECT_NEAR(80.0 * kPi / 180.0, joint_request.request.mvvelo, 1e-6);
+  EXPECT_NEAR(kPi, joint_request.request.mvacc, 1e-6);
+  EXPECT_FLOAT_EQ(10.0F, joint_request.request.mvradii);
+  EXPECT_EQ(std::vector<float>(contact.begin(), contact.end()),
+            contact_request.request.pose);
+  EXPECT_FLOAT_EQ(380.0F, contact_request.request.mvvelo);
+  EXPECT_FLOAT_EQ(1100.0F, contact_request.request.mvacc);
+  EXPECT_FLOAT_EQ(0.0F, contact_request.request.mvradii);
+  EXPECT_FALSE(result.safe_to_fallback);
 }
 
-TEST(XarmPlanningClientTest, InvalidJointTargetDoesNotRequestControllerStop) {
+TEST(XarmPlanningClientTest,
+     RejectedFirstJointCommandIsSafeToFallbackWithoutStop) {
   auto calls = BaseCalls();
   int stop_calls = 0;
   calls.stop_motion = [&stop_calls] {
     ++stop_calls;
     return true;
   };
-  letbe::Joint6 target{};
-  target[0] = std::numeric_limits<double>::quiet_NaN();
-  const letbe::XarmPlanningClient client(calls,
-                                         letbe::XarmPlanningOptions{});
+  calls.move_joint_blended = [](xarm_msgs::Move* service) {
+    service->response.ret = 17;
+    service->response.message = "joint command rejected";
+    return true;
+  };
+  const letbe::XarmPlanningClient client(calls, letbe::XarmPlanningOptions{});
+  letbe::BlendedMotionParameters parameters;
 
-  const letbe::MotionResult result =
-      client.MoveJoints(target, 60.0, 180.0, 2.0);
+  const letbe::BlendedExecutionResult result =
+      client.MoveJointToCartesianBlend(letbe::Joint6{}, letbe::Pose6{},
+                                       parameters);
 
-  EXPECT_FALSE(result.ok);
+  EXPECT_FALSE(result.motion.ok);
+  EXPECT_EQ(letbe::MotionErrorCode::kControllerRejected, result.motion.code);
+  EXPECT_TRUE(result.safe_to_fallback);
   EXPECT_EQ(stop_calls, 0);
 }
 
-TEST(XarmPlanningClientTest, UnknownJointSubmissionRequestsOneControllerStop) {
+TEST(XarmPlanningClientTest,
+     UnknownFirstJointSubmissionStopsAndForbidsFallback) {
   auto calls = BaseCalls();
   int stop_calls = 0;
   calls.stop_motion = [&stop_calls] {
     ++stop_calls;
     return true;
   };
-  const letbe::XarmPlanningClient client(calls,
-                                         letbe::XarmPlanningOptions{});
+  const letbe::XarmPlanningClient client(calls, letbe::XarmPlanningOptions{});
+  letbe::BlendedMotionParameters parameters;
 
-  const letbe::MotionResult result =
-      client.MoveJoints(letbe::Joint6{}, 60.0, 180.0, 2.0);
+  const letbe::BlendedExecutionResult result =
+      client.MoveJointToCartesianBlend(letbe::Joint6{}, letbe::Pose6{},
+                                       parameters);
 
-  EXPECT_FALSE(result.ok);
-  EXPECT_EQ(result.code, letbe::MotionErrorCode::kTransport);
+  EXPECT_FALSE(result.motion.ok);
+  EXPECT_EQ(result.motion.code, letbe::MotionErrorCode::kTransport);
+  EXPECT_FALSE(result.safe_to_fallback);
   EXPECT_EQ(stop_calls, 1);
-  EXPECT_NE(result.message.find("stop state accepted"), std::string::npos);
+  EXPECT_NE(result.motion.message.find("stop state accepted"),
+            std::string::npos);
 }
 
-TEST(XarmPlanningClientTest, AcceptedJointTimeoutRequestsOneControllerStop) {
+TEST(XarmPlanningClientTest, RejectedContactAfterJointAcceptanceStopsOnce) {
   auto calls = BaseCalls();
-  calls.move_joint = [](xarm_msgs::Move* service) {
+  calls.move_joint_blended = [](xarm_msgs::Move* service) {
+    service->response.ret = 0;
+    return true;
+  };
+  calls.move_line_blended = [](xarm_msgs::Move* service) {
+    service->response.ret = 23;
+    service->response.message = "contact rejected";
+    return true;
+  };
+  int stop_calls = 0;
+  calls.stop_motion = [&stop_calls] {
+    ++stop_calls;
+    return true;
+  };
+  const letbe::XarmPlanningClient client(calls, letbe::XarmPlanningOptions{});
+  letbe::BlendedMotionParameters parameters;
+
+  const letbe::BlendedExecutionResult result =
+      client.MoveJointToCartesianBlend(letbe::Joint6{}, letbe::Pose6{},
+                                       parameters);
+
+  EXPECT_FALSE(result.motion.ok);
+  EXPECT_EQ(23, result.motion.controller_ret);
+  EXPECT_FALSE(result.safe_to_fallback);
+  EXPECT_EQ(stop_calls, 1);
+}
+
+TEST(XarmPlanningClientTest, FinalContactTimeoutStopsOnce) {
+  auto calls = BaseCalls();
+  calls.move_joint_blended = [](xarm_msgs::Move* service) {
+    service->response.ret = 0;
+    return true;
+  };
+  calls.move_line_blended = [](xarm_msgs::Move* service) {
     service->response.ret = 0;
     return true;
   };
@@ -294,7 +366,7 @@ TEST(XarmPlanningClientTest, AcceptedJointTimeoutRequestsOneControllerStop) {
   letbe::RobotStateSnapshot moving;
   moving.available = true;
   moving.state = 1;
-  moving.received_at_sec = 1.0;
+  moving.received_at_sec = 1.1;
   calls.read_state = [moving] { return moving; };
   double now = 1.0;
   calls.now_sec = [&now] {
@@ -305,42 +377,119 @@ TEST(XarmPlanningClientTest, AcceptedJointTimeoutRequestsOneControllerStop) {
   options.poll_interval_sec = 0.1;
   options.stable_samples = 1;
   const letbe::XarmPlanningClient client(calls, options);
+  letbe::BlendedMotionParameters parameters;
+  parameters.timeout_sec = 0.3;
 
-  const letbe::MotionResult result =
-      client.MoveJoints(letbe::Joint6{}, 60.0, 180.0, 0.3);
+  const letbe::BlendedExecutionResult result =
+      client.MoveJointToCartesianBlend(letbe::Joint6{}, letbe::Pose6{},
+                                       parameters);
 
-  EXPECT_FALSE(result.ok);
-  EXPECT_EQ(stop_calls, 1);
-  EXPECT_NE(result.message.find("stop state accepted"), std::string::npos);
-}
-
-TEST(XarmPlanningClientTest, ControllerRejectionRequestsOneControllerStop) {
-  auto calls = BaseCalls();
-  calls.move_joint = [](xarm_msgs::Move* service) {
-    service->response.ret = 17;
-    service->response.message = "controller rejected joint target";
-    return true;
-  };
-  int stop_calls = 0;
-  calls.stop_motion = [&stop_calls] {
-    ++stop_calls;
-    return true;
-  };
-  const letbe::XarmPlanningClient client(calls,
-                                         letbe::XarmPlanningOptions{});
-
-  const letbe::MotionResult result =
-      client.MoveJoints(letbe::Joint6{}, 60.0, 180.0, 2.0);
-
-  EXPECT_FALSE(result.ok);
-  EXPECT_EQ(result.code, letbe::MotionErrorCode::kControllerRejected);
-  EXPECT_EQ(result.controller_ret, 17);
+  EXPECT_FALSE(result.motion.ok);
+  EXPECT_EQ(letbe::MotionErrorCode::kTimeout, result.motion.code);
   EXPECT_EQ(stop_calls, 1);
 }
 
-TEST(XarmPlanningClientTest, FeedbackErrorRequestsOneControllerStop) {
+TEST(XarmPlanningClientTest,
+     CartesianFallbackQueuesApproachThenZeroRadiusContact) {
   auto calls = BaseCalls();
-  calls.move_joint = [](xarm_msgs::Move* service) {
+  std::vector<float> radii;
+  calls.move_line_blended = [&radii](xarm_msgs::Move* service) {
+    radii.push_back(service->request.mvradii);
+    service->response.ret = 0;
+    return true;
+  };
+  const letbe::Pose6 contact{400.0, 100.0, 80.0, 3.14, 0.0, 0.0};
+  letbe::RobotStateSnapshot state;
+  state.available = true;
+  state.state = 2;
+  state.pose = contact;
+  state.received_at_sec = 1.1;
+  calls.read_state = [state] { return state; };
+  int now_calls = 0;
+  calls.now_sec = [&now_calls] { return now_calls++ == 0 ? 1.0 : 1.2; };
+  letbe::XarmPlanningOptions options;
+  options.stable_samples = 1;
+  const letbe::XarmPlanningClient client(calls, options);
+  letbe::BlendedMotionParameters parameters;
+  parameters.first_radius_mm = 25.0;
+
+  const letbe::MotionResult result = client.MoveCartesianToCartesianBlend(
+      letbe::Pose6{}, contact, parameters);
+
+  EXPECT_TRUE(result.ok) << result.message;
+  EXPECT_EQ((std::vector<float>{25.0F, 0.0F}), radii);
+}
+
+TEST(XarmPlanningClientTest, FinalContactMustBeIdleBeforeBlendCompletes) {
+  auto calls = BaseCalls();
+  calls.move_joint_blended = [](xarm_msgs::Move* service) {
+    service->response.ret = 0;
+    return true;
+  };
+  calls.move_line_blended = [](xarm_msgs::Move* service) {
+    service->response.ret = 0;
+    return true;
+  };
+  const letbe::Pose6 contact{400.0, 100.0, 80.0, 3.14, 0.0, 0.0};
+  letbe::RobotStateSnapshot state;
+  state.available = true;
+  state.pose = contact;
+  state.state = 1;
+  state.received_at_sec = 1.1;
+  int reads = 0;
+  calls.read_state = [&] {
+    ++reads;
+    if (reads >= 3) {
+      state.state = 2;
+      state.received_at_sec = 1.2;
+    }
+    return state;
+  };
+  double now = 1.0;
+  calls.now_sec = [&] {
+    const double value = now;
+    now += 0.1;
+    return value;
+  };
+  letbe::XarmPlanningOptions options;
+  options.stable_samples = 1;
+  const letbe::XarmPlanningClient client(calls, options);
+
+  const letbe::BlendedExecutionResult result =
+      client.MoveJointToCartesianBlend(letbe::Joint6{}, contact,
+                                       letbe::BlendedMotionParameters{});
+
+  EXPECT_TRUE(result.motion.ok) << result.motion.message;
+  EXPECT_GE(reads, 3);
+  EXPECT_EQ(2, result.motion.final_state.state);
+}
+
+TEST(XarmPlanningClientTest, StopFailureIsVisibleAfterPartialBlend) {
+  auto calls = BaseCalls();
+  calls.move_joint_blended = [](xarm_msgs::Move* service) {
+    service->response.ret = 0;
+    return true;
+  };
+  calls.stop_motion = [] { return false; };
+  const letbe::XarmPlanningClient client(calls, letbe::XarmPlanningOptions{});
+  letbe::BlendedMotionParameters parameters;
+
+  const letbe::BlendedExecutionResult result =
+      client.MoveJointToCartesianBlend(letbe::Joint6{}, letbe::Pose6{},
+                                       parameters);
+
+  EXPECT_FALSE(result.motion.ok);
+  EXPECT_NE(result.motion.message.find("STOP REQUEST FAILED"),
+            std::string::npos);
+}
+
+TEST(XarmPlanningClientTest, RosShutdownDuringFinalWaitStopsImmediately) {
+  auto calls = BaseCalls();
+  calls.move_joint_blended = [](xarm_msgs::Move* service) {
+    service->response.ret = 0;
+    return true;
+  };
+  calls.move_line_blended = [](xarm_msgs::Move* service) {
     service->response.ret = 0;
     return true;
   };
@@ -349,36 +498,27 @@ TEST(XarmPlanningClientTest, FeedbackErrorRequestsOneControllerStop) {
     ++stop_calls;
     return true;
   };
+  calls.keep_running = [] { return false; };
   letbe::RobotStateSnapshot state;
   state.available = true;
   state.state = 1;
-  state.error = 9;
   state.received_at_sec = 1.1;
   calls.read_state = [state] { return state; };
-  int now_calls = 0;
-  calls.now_sec = [&now_calls] { return now_calls++ == 0 ? 1.0 : 1.2; };
+  calls.now_sec = [] { return 1.0; };
+  int sleep_calls = 0;
+  calls.sleep_sec = [&sleep_calls](double) { ++sleep_calls; };
   const letbe::XarmPlanningClient client(calls,
                                          letbe::XarmPlanningOptions{});
 
-  const letbe::MotionResult result =
-      client.MoveJoints(letbe::Joint6{}, 60.0, 180.0, 2.0);
+  const letbe::BlendedExecutionResult result =
+      client.MoveJointToCartesianBlend(letbe::Joint6{}, letbe::Pose6{},
+                                       letbe::BlendedMotionParameters{});
 
-  EXPECT_FALSE(result.ok);
-  EXPECT_EQ(result.code, letbe::MotionErrorCode::kRobotError);
-  EXPECT_EQ(stop_calls, 1);
-}
-
-TEST(XarmPlanningClientTest, StopFailureIsVisibleInJointFailureMessage) {
-  auto calls = BaseCalls();
-  calls.stop_motion = [] { return false; };
-  const letbe::XarmPlanningClient client(calls,
-                                         letbe::XarmPlanningOptions{});
-
-  const letbe::MotionResult result =
-      client.MoveJoints(letbe::Joint6{}, 60.0, 180.0, 2.0);
-
-  EXPECT_FALSE(result.ok);
-  EXPECT_NE(result.message.find("STOP REQUEST FAILED"), std::string::npos);
+  EXPECT_FALSE(result.motion.ok);
+  EXPECT_EQ(letbe::MotionErrorCode::kUnsafeState, result.motion.code);
+  EXPECT_EQ(1, stop_calls);
+  EXPECT_EQ(0, sleep_calls);
+  EXPECT_NE(std::string::npos, result.motion.message.find("ROS stopped"));
 }
 
 }  // namespace

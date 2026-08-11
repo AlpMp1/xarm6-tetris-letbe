@@ -277,14 +277,14 @@ yaw_equivalence:
   log_each_command: true
 
 # 开启后，程序只为每步“放置上方”准备有限 IK 候选；正式执行时按抬升后的
-# 实时关节状态选最近解并调用控制器检查。任何尚未发出关节命令的失败都会自动
-# 回退到原笛卡尔高位段，不会阻断整轮。默认关闭以保持最简原始流程。
+# 实时关节状态选最近解并调用控制器检查。通过后连续排队 move_jointb 高位转运和
+# move_lineb 放置下降，只在最终接触点等待停稳。首条命令明确未被接受时才允许回退。
 transfer_motion:
   enabled: false
   preparation_ik_attempts: 3
   joint_speed_deg_s: 80.0
   joint_acc_deg_s2: 180.0
-  joint_tolerance_deg: 2.0
+  blend_radius_mm: 10.0
   timeout_sec: 12.0
   max_other_joint_jump_deg: 120.0
   max_j6_jump_deg: 180.0
@@ -532,7 +532,7 @@ move_service:
 
   # 执行器只在安全的小组内排队，并检查每次服务响应：
   # - pick_approach 排队，pick_contact 必须到位；
-  # - pick_lift 必须到安全高度，place_approach 排队，place_contact 必须到位；
+  # - pick_lift 必须到安全高度；转运与放置下降融合排队，最终接触点必须停稳；
   # - place_lift 最后必须到位。任一步失败立即终止，绝不无限等待。
   # 取放 Z 模型。
   #

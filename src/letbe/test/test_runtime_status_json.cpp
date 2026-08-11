@@ -18,7 +18,7 @@ TEST(RuntimeStatusJsonTest, EmitsOperatorAnglesInDegreesAndStableKeys) {
   snapshot.execution.step_index = 12;
   snapshot.execution.segment = "joint_transfer";
   snapshot.execution.selected_equivalent_deg = 180.0;
-  snapshot.execution.transfer_mode = "joint_ik";
+  snapshot.execution.transfer_mode = "joint_blended";
   snapshot.execution.error_code = "none";
 
   const std::string json = letbe::BuildRuntimeStatusJson(snapshot);

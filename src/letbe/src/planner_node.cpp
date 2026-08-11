@@ -54,7 +54,7 @@ enum class PlannerStage {
 constexpr double kRadToDeg = 180.0 / 3.14159265358979323846;
 
 struct TransferPreparationSummary {
-  int joint_ik_steps = 0;
+  int joint_blended_steps = 0;
   int fallback_steps = 0;
   int ik_calls = 0;
   int fk_calls = 0;
@@ -345,8 +345,6 @@ class PlannerNode {
       XarmPlanningOptions planning_options;
       planning_options.feedback_timeout_sec =
           config_.move_service.feedback_timeout_sec;
-      planning_options.joint_tolerance_rad =
-          DegreesToRadians(config_.transfer_motion.joint_tolerance_deg);
       planning_client_ = std::make_unique<XarmPlanningClient>(
           std::move(planning_calls), planning_options);
       if (config_.execution.prepare_arm_before_vision ||
@@ -470,7 +468,7 @@ class PlannerNode {
     status.segment = segment;
     status.carrying = false;
     status.transfer_mode = config_.transfer_motion.enabled
-                               ? "joint_ik_or_cartesian_fallback"
+                               ? "joint_blended_or_cartesian_fallback"
                                : "cartesian_fallback";
     status.error_code = error_code;
     status.message = message;
@@ -524,13 +522,13 @@ class PlannerNode {
                         << DisplayStepIndex(command.step_index) << ", reason="
                         << prepared.reason);
       } else {
-        ++summary.joint_ik_steps;
-        command.transfer_mode = "joint_ik_or_cartesian_fallback";
+        ++summary.joint_blended_steps;
+        command.transfer_mode = "joint_blended_or_cartesian_fallback";
       }
       PublishTransferStatus(
           "preparing_transfer", command.step_index,
           "高位转运准备进度：快速 " +
-              std::to_string(summary.joint_ik_steps) + " / 回退 " +
+              std::to_string(summary.joint_blended_steps) + " / 回退 " +
               std::to_string(summary.fallback_steps));
     }
     return summary;
@@ -673,7 +671,7 @@ class PlannerNode {
       transfer_summary = PrepareTransferCommands(&result.commands);
       const std::string ready_message =
           "高位转运准备完成：快速 " +
-          std::to_string(transfer_summary.joint_ik_steps) + " / 回退 " +
+          std::to_string(transfer_summary.joint_blended_steps) + " / 回退 " +
           std::to_string(transfer_summary.fallback_steps) +
           "，请点击“开始执行”";
       PublishTransferStatus("transfer_ready", 0, ready_message);

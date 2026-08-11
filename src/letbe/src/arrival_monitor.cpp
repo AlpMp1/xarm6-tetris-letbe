@@ -153,9 +153,10 @@ ArrivalObservation ArrivalMonitor::Observe(const RobotStateSnapshot& state,
   }
   last_feedback_sec_ = state.received_at_sec;
   // xArm feedback state 1 means the controller is still moving and state 2
-  // means the queued motion is complete. Joint arrival must not overlap the
-  // next Cartesian descent merely because a loose tolerance was reached.
-  if (target_.space == ArrivalSpace::kJoint && state.state != 2) {
+  // means the queued motion is complete. Selected final targets must not be
+  // accepted merely because the arm passes through their tolerance window.
+  if ((target_.space == ArrivalSpace::kJoint || target_.require_idle) &&
+      state.state != 2) {
     stable_count_ = 0;
     ArrivalObservation waiting;
     waiting.result.final_state = state;
