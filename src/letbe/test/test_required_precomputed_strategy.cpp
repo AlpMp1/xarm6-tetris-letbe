@@ -24,31 +24,11 @@ struct TestCell {
 using TestPieces = std::array<std::vector<std::array<TestCell, 4>>, 7>;
 
 std::string TemplatePath() {
-  const std::vector<std::filesystem::path> candidates = {
-      "/home/lhy/xarm_ws/src/letbe/data/t.txt",
-      "/home/lhy/xarm_ws/src/letbe/letbe/data/t.txt",
-      "../src/letbe/data/t.txt",
-  };
-  for (const std::filesystem::path& candidate : candidates) {
-    if (std::filesystem::exists(candidate)) {
-      return candidate.string();
-    }
-  }
-  return candidates.front().string();
+  return LETBE_TEMPLATE_PATH;
 }
 
 std::string PlanPath() {
-  const std::vector<std::filesystem::path> candidates = {
-      "/home/lhy/xarm_ws/src/letbe/data/required_color_diversity_optimal_plan.txt",
-      "/home/lhy/xarm_ws/src/letbe/letbe/data/required_color_diversity_optimal_plan.txt",
-      "../src/letbe/data/required_color_diversity_optimal_plan.txt",
-  };
-  for (const std::filesystem::path& candidate : candidates) {
-    if (std::filesystem::exists(candidate)) {
-      return candidate.string();
-    }
-  }
-  return candidates.front().string();
+  return LETBE_REQUIRED_PLAN_PATH;
 }
 
 std::string Trim(const std::string& input) {

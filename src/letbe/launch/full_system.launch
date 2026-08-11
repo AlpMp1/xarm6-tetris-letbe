@@ -7,7 +7,8 @@
     当前正式流程：
     直接使用本 launch 时默认先 go_home，再移动到 execution.standby_pose；
     前端启动会传 go_home_before_vision:=false，直接到 standby_pose。
-    确认画面后先做整轮预检；增强 J6 模式还需前端显式授权。
+    确认画面后生成任务。高位关节转运开启时先做有限端点 IK 准备并等待前端授权；
+    关闭时直接按原笛卡尔流程执行。
     建议在 vision_only.launch 已经确认稳定后，再切到这里。
   -->
   <arg name="image_topic" default="/camera/color/image_rect_color"/>

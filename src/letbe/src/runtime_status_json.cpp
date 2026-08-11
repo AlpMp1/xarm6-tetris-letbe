@@ -45,8 +45,6 @@ std::string ExecutionJson(const ExecutionStatusView& view) {
       << ",\"carrying\":" << Boolean(view.carrying)
       << ",\"selected_equivalent_deg\":"
       << Number(view.selected_equivalent_deg)
-      << ",\"planned_unwind\":" << Boolean(view.planned_unwind)
-      << ",\"unwind_reason\":" << Quote(view.unwind_reason)
       << ",\"transfer_mode\":" << Quote(view.transfer_mode)
       << ",\"error_code\":" << Quote(view.error_code.empty()
                                                   ? "none"
@@ -65,12 +63,6 @@ std::string BuildRuntimeStatusJson(const RuntimeStatusSnapshot& snapshot) {
   const double j6_deg = robot_live
                             ? snapshot.robot.joints[5] * kRadToDeg
                             : 0.0;
-  const double distance_from_center =
-      std::abs(j6_deg - snapshot.j6_config.center_deg);
-  const double planning_margin =
-      snapshot.j6_config.planning_limit_deg - distance_from_center;
-  const double hard_margin =
-      snapshot.j6_config.hard_limit_deg - distance_from_center;
   const ExecutionStatusView& active =
       snapshot.execution.segment.empty() ? snapshot.planning
                                          : snapshot.execution;
@@ -94,23 +86,11 @@ std::string BuildRuntimeStatusJson(const RuntimeStatusSnapshot& snapshot) {
       << ",\"robot_state_available\":"
       << Boolean(robot_live)
       << ",\"j6_deg\":" << Number(j6_deg)
-      << ",\"j6_center_deg\":" << Number(snapshot.j6_config.center_deg)
-      << ",\"planning_limit_deg\":"
-      << Number(snapshot.j6_config.planning_limit_deg)
-      << ",\"hard_limit_deg\":"
-      << Number(snapshot.j6_config.hard_limit_deg)
-      << ",\"margin_to_planning_deg\":" << Number(planning_margin)
-      << ",\"margin_to_hard_deg\":" << Number(hard_margin)
-      << ",\"planning_limit_near\":"
-      << Boolean(planning_margin <= snapshot.j6_config.prediction_margin_deg)
-      << ",\"hard_limit_reached\":" << Boolean(hard_margin <= 0.0)
       << ",\"carrying\":" << Boolean(active.carrying)
       << ",\"step_index\":" << active.step_index
       << ",\"segment\":" << Quote(active.segment)
       << ",\"selected_equivalent_deg\":"
       << Number(active.selected_equivalent_deg)
-      << ",\"planned_unwind\":" << Boolean(active.planned_unwind)
-      << ",\"unwind_reason\":" << Quote(active.unwind_reason)
       << ",\"transfer_mode\":" << Quote(active.transfer_mode)
       << ",\"last_error_code\":" << Quote(last_error)
       << ",\"message\":" << Quote(active.message)

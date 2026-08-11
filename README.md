@@ -1,8 +1,8 @@
 # xarm6-tetris-letbe
 
 面向机器人竞赛单臂组俄罗斯方块任务的 ROS1 Noetic 工程。系统使用 xArm6 与
-Orbbec Gemini 335，覆盖设备启动、二维/高度标定、视觉识别、拼装策略、抓放执行、
-J6 防缠绕以及浏览器操作界面。主功能包是 [`src/letbe`](src/letbe)。
+Orbbec Gemini 335，覆盖设备启动、二维/高度标定、视觉识别、拼装策略、抓放执行和
+浏览器操作界面。主功能包是 [`src/letbe`](src/letbe)。
 
 > English summary: A ROS Noetic backend and browser control panel for an
 > xArm6/Gemini 335 block-picking competition task. The Chinese documentation is
@@ -16,7 +16,7 @@ J6 防缠绕以及浏览器操作界面。主功能包是 [`src/letbe`](src/letb
   标定处理，并非运动中的视觉伺服。
 - 相机画面中必须稳定识别 35 个实物块，必选策略生成 34 个抓放命令。
 - 所有运行参数集中在 [`src/letbe/config/app.yaml`](src/letbe/config/app.yaml)。
-- 仓库默认机械臂 IP 为空、`dry_run: true`、J6 安全保护开启、高位关节传送关闭。
+- 仓库默认机械臂 IP 为空、`dry_run: true`、高位关节转运关闭。
 - 仓库中的标定系数与速度只是设备相关示例，不能直接作为另一套设备的实机参数。
 
 ## 最短启动路径
@@ -38,7 +38,7 @@ roslaunch letbe calibration_ui.launch
 
 1. 保持干跑，确认相机、矫正图与 35 块识别稳定。
 2. 按当前安装重新完成取料 XY、放置 XY、取料 Z、放置 Z 四组标定。
-3. 低速验证抓点、放点、吸盘、J6 软限位和整轮可达性。
+3. 低速验证抓点、放点、吸盘、关节转运和整轮可达性。
 4. 明确启用真实执行后，在可急停且无人员进入工作区的条件下试运行。
 
 详见[操作流程](docs/08-operation.md)和[安全说明](docs/09-safety.md)。
@@ -52,8 +52,8 @@ calibration_ui_node
     ├── Orbbec 驱动 + image_proc
     ├── xArm ROS 驱动
     └── full_system.launch
-          ├── planner_node：视觉 → 策略 → 全轮预检 → 逐步调度
-          └── move_service_node：抓取/高位传送/放置/吸盘/J6 实时保护
+          ├── planner_node：视觉 → 策略 → 可选转运准备 → 逐步调度
+          └── move_service_node：抓取/高位转运/放置/吸盘/到位监控
 ```
 
 具体 ROS 节点、话题、服务和数据流见[总体架构](docs/02-architecture.md)。
@@ -68,10 +68,10 @@ calibration_ui_node
 | [04 标定](docs/04-calibration.md) | 四组标定、采样、拟合、验证与精度控制 |
 | [05 视觉](docs/05-vision.md) | 矫正、分割、识别、顶面精修和抓点定义 |
 | [06 策略](docs/06-strategy.md) | 必选/进阶策略、同色块分配和路径代价 |
-| [07 运动与 J6](docs/07-motion-and-j6.md) | 抓放轨迹、连续角、防缠绕和关节传送 |
+| [07 运动与 J6](docs/07-motion-and-j6.md) | 抓放轨迹、J6 语义和可选关节转运 |
 | [08 操作](docs/08-operation.md) | 前端主流程、干跑、实机和任务启动 |
 | [09 安全](docs/09-safety.md) | 软件保护边界与实机验收清单 |
-| [10 故障排查](docs/10-troubleshooting.md) | Enter 后不动、预检失败、视觉与连接问题 |
+| [10 故障排查](docs/10-troubleshooting.md) | Enter 后不动、转运回退、视觉与连接问题 |
 | [11 测试](docs/11-testing.md) | 自动测试、离线验证和实机分级验收 |
 | [开发工具](docs/development-tools.md) | 标定、回放、报告与诊断程序 |
 

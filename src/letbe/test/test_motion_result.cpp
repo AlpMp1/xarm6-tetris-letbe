@@ -17,7 +17,6 @@ TEST(MotionResultTest, GivesEveryErrorCodeAStableName) {
   EXPECT_STREQ(ToString(MotionErrorCode::kFeedbackStale), "feedback_stale");
   EXPECT_STREQ(ToString(MotionErrorCode::kRobotError), "robot_error");
   EXPECT_STREQ(ToString(MotionErrorCode::kTimeout), "timeout");
-  EXPECT_STREQ(ToString(MotionErrorCode::kHardJ6Limit), "hard_j6_limit");
   EXPECT_STREQ(ToString(MotionErrorCode::kInvalidTarget), "invalid_target");
   EXPECT_STREQ(ToString(MotionErrorCode::kUnsafeState), "unsafe_state");
 }

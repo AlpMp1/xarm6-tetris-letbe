@@ -13,11 +13,13 @@
 #include <xarm_msgs/Move.h>
 #include <xarm_msgs/RobotMsg.h>
 #include <xarm_msgs/SetDigitalIO.h>
+#include <xarm_msgs/SetInt16.h>
 
 #include "letbe/ExecutionStatus.h"
 #include "letbe/Move_once.h"
 #include "letbe/arrival_monitor.h"
-#include "letbe/j6_safety_planner.h"
+#include "letbe/execution_route.h"
+#include "letbe/joint_transfer_candidates.h"
 #include "letbe/motion_sequence.h"
 #include "letbe/pick_place_waypoints.h"
 #include "letbe/runtime_config.h"
@@ -87,6 +89,10 @@ class MoveServiceNode {
             config_.move_service.move_lineb_service);
     move_joint_client_ = nh_.serviceClient<xarm_msgs::Move>(
         RobotServiceName(config_.robot.ros_namespace, "move_joint"));
+    check_joint_path_client_ = nh_.serviceClient<xarm_msgs::CheckJointPath>(
+        RobotServiceName(config_.robot.ros_namespace, "check_joint_path"));
+    set_state_client_ = nh_.serviceClient<xarm_msgs::SetInt16>(
+        config_.move_service.set_state_service);
     go_home_client_ = nh_.serviceClient<xarm_msgs::Move>(
         config_.move_service.go_home_service);
     suction_client_ = nh_.serviceClient<xarm_msgs::SetDigitalIO>(
@@ -102,6 +108,27 @@ class MoveServiceNode {
       SetDriverWait(false);
       return service != nullptr && move_joint_client_.call(*service);
     };
+    planning_calls.check_joint_path = [this](
+                                              xarm_msgs::CheckJointPath* service) {
+      return service != nullptr && check_joint_path_client_.call(*service);
+    };
+    planning_calls.stop_motion = [this] {
+      xarm_msgs::SetInt16 service;
+      service.request.data = 4;
+      if (!set_state_client_.call(service)) {
+        ROS_ERROR_STREAM("failed to call controller stop service: "
+                         << config_.move_service.set_state_service);
+        return false;
+      }
+      if (service.response.ret != 0) {
+        ROS_ERROR_STREAM("controller rejected stop state: ret="
+                         << service.response.ret << ", message="
+                         << service.response.message);
+        return false;
+      }
+      ROS_ERROR("joint transfer failed after submission; controller STOP state accepted; suction remains unchanged");
+      return true;
+    };
     planning_calls.read_state = [this] { return ReadState(); };
     planning_calls.now_sec = [] { return ros::WallTime::now().toSec(); };
     planning_calls.sleep_sec = [](double seconds) {
@@ -109,11 +136,7 @@ class MoveServiceNode {
     };
     XarmPlanningOptions planning_options;
     planning_options.feedback_timeout_sec =
-        config_.j6_control.feedback_timeout_sec;
-    planning_options.j6_center_rad =
-        config_.j6_control.center_deg * kPi / 180.0;
-    planning_options.hard_j6_limit_rad =
-        config_.j6_control.hard_limit_deg * kPi / 180.0;
+        config_.move_service.feedback_timeout_sec;
     planning_options.joint_tolerance_rad =
         config_.transfer_motion.joint_tolerance_deg * kPi / 180.0;
     planning_client_ = std::make_unique<XarmPlanningClient>(
@@ -161,7 +184,7 @@ class MoveServiceNode {
 
   bool HandleMove(letbe::Move_once::Request& req,
                   letbe::Move_once::Response& res) {
-    InitializeResponse(req, &res);
+    InitializeResponse(&res);
     std::unique_lock<std::mutex> execution_lock(execution_mutex_,
                                                  std::try_to_lock);
     if (!execution_lock.owns_lock()) {
@@ -169,14 +192,14 @@ class MoveServiceNode {
           MotionErrorCode::kUnsafeState,
           "another move_once request is already executing", 0, ReadState());
       PublishTerminalFailure(req, "request", busy);
-      FillResponse(req, busy, &res);
+      FillResponse(busy, &res);
       return true;
     }
 
     const MotionResult ready = ValidateReadyToStart();
     if (!ready.ok) {
       PublishTerminalFailure(req, "precheck", ready);
-      FillResponse(req, ready, &res);
+      FillResponse(ready, &res);
       return true;
     }
 
@@ -184,25 +207,79 @@ class MoveServiceNode {
     MotionResult preparation = BuildPreparedStep(req, &step);
     if (!preparation.ok) {
       PublishTerminalFailure(req, "prepare", preparation);
-      FillResponse(req, preparation, &res);
+      FillResponse(preparation, &res);
       return true;
     }
 
     MotionCallbacks callbacks;
     callbacks.move_pose =
         [this](const Pose6& pose, bool wait) { return MovePose(pose, wait); };
-    callbacks.move_joint = [this, &res](const Joint6& target) {
+    callbacks.move_transfer = [this, &res](
+                                  const std::vector<Joint6>& candidates,
+                                  const Pose6& cartesian_target) {
       const RobotStateSnapshot before = ReadState();
       const ros::WallTime started = ros::WallTime::now();
-      if (!planning_client_) {
-        return FailedResult(MotionErrorCode::kUnsafeState,
-                            "joint motion adapter is unavailable", 0,
-                            ReadState());
+      if (!JointTransferRequested(config_.transfer_motion.enabled,
+                                  candidates.size())) {
+        if (!candidates.empty()) {
+          ROS_WARN("joint candidates ignored because high joint transfer is disabled");
+        }
+        res.transfer_mode = "cartesian_fallback";
+        return TransferMotionResult{MovePose(cartesian_target, false),
+                                    res.transfer_mode};
       }
-      const MotionResult result = planning_client_->MoveJoints(
-          target, config_.transfer_motion.joint_speed_deg_s,
-          config_.transfer_motion.joint_acc_deg_s2,
-          config_.transfer_motion.timeout_sec);
+      std::string live_state_reason;
+      const bool live_state_usable = JointSelectionStateIsUsable(
+          before, started.toSec(), config_.move_service.feedback_timeout_sec,
+          &live_state_reason);
+      if (!planning_client_ || !live_state_usable) {
+        if (!live_state_usable) {
+          ROS_WARN_STREAM("joint transfer skipped before motion: "
+                          << live_state_reason
+                          << "; using Cartesian fallback");
+        }
+        res.transfer_mode = "cartesian_fallback";
+        return TransferMotionResult{MovePose(cartesian_target, false),
+                                    res.transfer_mode};
+      }
+      const LiveJointSelection selection = SelectLiveJointCandidate(
+          before.joints, candidates, config_.transfer_motion);
+      MotionResult result;
+      bool joint_command_submitted = false;
+      const double speed_rad_s =
+          config_.transfer_motion.joint_speed_deg_s * kPi / 180.0;
+      const double acceleration_rad_s2 =
+          config_.transfer_motion.joint_acc_deg_s2 * kPi / 180.0;
+      for (std::size_t candidate_index = 0;
+           candidate_index < selection.ranked_candidates.size();
+           ++candidate_index) {
+        const Joint6& target = selection.ranked_candidates[candidate_index];
+        const PathCheckResult check = planning_client_->CheckJointPath(
+            {before.joints, target}, speed_rad_s, acceleration_rad_s2);
+        if (!check.ok) {
+          ROS_WARN_STREAM(
+              "joint transfer candidate rejected before motion: candidate="
+              << candidate_index << ", message=" << check.message
+              << ", ret=" << check.controller_ret
+              << ", failing_index=" << check.failing_index
+              << ", only_check_result=" << check.only_check_result);
+          if (check.controller_ret == 0) {
+            break;
+          }
+          continue;
+        }
+        joint_command_submitted = true;
+        res.transfer_mode = "joint_ik";
+        result = planning_client_->MoveJoints(
+            target, config_.transfer_motion.joint_speed_deg_s,
+            config_.transfer_motion.joint_acc_deg_s2,
+            config_.transfer_motion.timeout_sec);
+        break;
+      }
+      if (!joint_command_submitted) {
+        res.transfer_mode = "cartesian_fallback";
+        result = MovePose(cartesian_target, false);
+      }
       const RobotStateSnapshot after = result.final_state.available
                                            ? result.final_state
                                            : ReadState();
@@ -214,24 +291,23 @@ class MoveServiceNode {
         res.transfer_start_j6_rad = static_cast<float>(before.joints[5]);
       }
       if (after.available) {
-        const double end_j6 =
-            UnwrapNear(target[5], after.joints[5]);
+        const double end_j6 = after.joints[5];
         res.transfer_end_j6_rad = static_cast<float>(end_j6);
         res.transfer_max_abs_j6_rad = static_cast<float>(std::max(
             std::abs(static_cast<double>(res.transfer_start_j6_rad)),
             std::abs(end_j6)));
       }
-      return result;
+      return TransferMotionResult{result, res.transfer_mode};
     };
     callbacks.set_suction =
         [this](bool enabled) { return SetSuction(enabled); };
     callbacks.report_segment =
-        [this, &req](const MotionSegmentEvent& event) {
-          PublishExecutionStatus(req, event);
+        [this, &req, &res](const MotionSegmentEvent& event) {
+          PublishExecutionStatus(req, event, res.transfer_mode);
         };
 
     const MotionResult result = ExecutePreparedStep(step, callbacks);
-    FillResponse(req, result, &res);
+    FillResponse(result, &res);
     if (!result.ok) {
       ROS_ERROR_STREAM("move_once failed: " << res.message);
     }
@@ -244,23 +320,25 @@ class MoveServiceNode {
       return FailedResult(MotionErrorCode::kInvalidTarget,
                           "prepared step output is null", 0, ReadState());
     }
-    if (req.use_joint_transfer && req.transfer_joints.size() != 6) {
+    if (req.transfer_joint_candidates.size() % 6 != 0) {
       return FailedResult(MotionErrorCode::kInvalidTarget,
-                          "joint transfer requires exactly six joint values",
+                          "joint transfer candidates must contain groups of six",
                           0, ReadState());
     }
 
     const double place_yaw = GuardPlaceYaw(req.angle);
 
     step->step_index = req.step_index;
-    step->use_joint_transfer = req.use_joint_transfer;
     step->poses = BuildPickPlaceWaypoints(
         config_.move_service, cv::Point2d(req.x1, req.y1),
         cv::Point2d(req.x2, req.y2), req.pick_angle, place_yaw);
-    if (req.use_joint_transfer) {
-      for (std::size_t i = 0; i < step->transfer_joints.size(); ++i) {
-        step->transfer_joints[i] = req.transfer_joints[i];
+    for (std::size_t offset = 0;
+         offset < req.transfer_joint_candidates.size(); offset += 6) {
+      Joint6 candidate{};
+      for (std::size_t i = 0; i < candidate.size(); ++i) {
+        candidate[i] = req.transfer_joint_candidates[offset + i];
       }
+      step->transfer_joint_candidates.push_back(candidate);
     }
     for (const Pose6& pose : step->poses) {
       if (!PoseIsFinite(pose)) {
@@ -269,10 +347,12 @@ class MoveServiceNode {
                             ReadState());
       }
     }
-    if (req.use_joint_transfer && !PoseIsFinite(step->transfer_joints)) {
-      return FailedResult(MotionErrorCode::kInvalidTarget,
-                          "prepared joint target is not finite", 0,
-                          ReadState());
+    for (const Joint6& candidate : step->transfer_joint_candidates) {
+      if (!PoseIsFinite(candidate)) {
+        return FailedResult(MotionErrorCode::kInvalidTarget,
+                            "prepared joint candidate is not finite", 0,
+                            ReadState());
+      }
     }
     return SuccessfulResult(ReadState());
   }
@@ -283,11 +363,7 @@ class MoveServiceNode {
     ArrivalTarget target = ArrivalTarget::Cartesian(state.pose);
     ArrivalLimits limits;
     limits.deadline_sec = now_sec + 1.0;
-    limits.feedback_timeout_sec = config_.j6_control.feedback_timeout_sec;
-    limits.j6_center_rad =
-        config_.j6_control.center_deg * kPi / 180.0;
-    limits.hard_j6_limit_rad =
-        config_.j6_control.hard_limit_deg * kPi / 180.0;
+    limits.feedback_timeout_sec = config_.move_service.feedback_timeout_sec;
     limits.stable_samples = 1;
     ArrivalMonitor monitor(target, limits);
     const ArrivalObservation observation = monitor.Observe(state, now_sec);
@@ -341,12 +417,8 @@ class MoveServiceNode {
     ArrivalLimits limits;
     limits.deadline_sec =
         command_accepted_sec + config_.move_service.wait_timeout_sec;
-    limits.feedback_timeout_sec = config_.j6_control.feedback_timeout_sec;
+    limits.feedback_timeout_sec = config_.move_service.feedback_timeout_sec;
     limits.feedback_after_sec = command_accepted_sec;
-    limits.j6_center_rad =
-        config_.j6_control.center_deg * kPi / 180.0;
-    limits.hard_j6_limit_rad =
-        config_.j6_control.hard_limit_deg * kPi / 180.0;
     limits.stable_samples = 3;
     ArrivalMonitor monitor(target, limits);
 
@@ -435,7 +507,8 @@ class MoveServiceNode {
   }
 
   void PublishExecutionStatus(const letbe::Move_once::Request& req,
-                              const MotionSegmentEvent& event) {
+                              const MotionSegmentEvent& event,
+                              const std::string& transfer_mode) {
     const RobotStateSnapshot state = ReadState();
     letbe::ExecutionStatus status;
     status.header.stamp = ros::Time::now();
@@ -445,12 +518,7 @@ class MoveServiceNode {
     status.carrying = event.carrying;
     status.j6_rad = state.available ? static_cast<float>(state.joints[5]) : 0.0F;
     status.selected_equivalent_deg = req.selected_equivalent_deg;
-    status.planned_unwind = req.unwind_performed_before;
-    status.unwind_reason = req.unwind_performed_before
-                               ? "performed before this step"
-                               : "";
-    status.transfer_mode =
-        req.use_joint_transfer ? "joint_ik" : "cartesian";
+    status.transfer_mode = transfer_mode;
     status.error_code = event.phase == SegmentPhase::kFailed
                             ? ToString(event.result.code)
                             : "";
@@ -472,16 +540,14 @@ class MoveServiceNode {
     event.phase = SegmentPhase::kFailed;
     event.carrying = false;
     event.result = result;
-    PublishExecutionStatus(req, event);
+    PublishExecutionStatus(req, event, "cartesian_fallback");
   }
 
-  void InitializeResponse(const letbe::Move_once::Request& req,
-                          letbe::Move_once::Response* res) const {
+  void InitializeResponse(letbe::Move_once::Response* res) const {
     res->result = false;
     res->error_code = ToString(MotionErrorCode::kUnsafeState);
     res->message = "move_once did not complete";
-    res->transfer_mode =
-        req.use_joint_transfer ? "joint_ik" : "cartesian";
+    res->transfer_mode = "cartesian_fallback";
     res->final_j6_rad = 0.0F;
     res->transfer_motion_sec = 0.0F;
     res->transfer_start_j6_rad = 0.0F;
@@ -490,16 +556,13 @@ class MoveServiceNode {
     res->transfer_controller_ret = 0;
   }
 
-  void FillResponse(const letbe::Move_once::Request& req,
-                    const MotionResult& result,
+  void FillResponse(const MotionResult& result,
                     letbe::Move_once::Response* res) const {
     const RobotStateSnapshot state = result.final_state.available
                                          ? result.final_state
                                          : ReadState();
     res->result = result.ok;
     res->error_code = ToString(result.code);
-    res->transfer_mode =
-        req.use_joint_transfer ? "joint_ik" : "cartesian";
     res->final_j6_rad =
         state.available ? static_cast<float>(state.joints[5]) : 0.0F;
 
@@ -521,6 +584,8 @@ class MoveServiceNode {
   ros::ServiceServer service_;
   ros::ServiceClient move_lineb_client_;
   ros::ServiceClient move_joint_client_;
+  ros::ServiceClient check_joint_path_client_;
+  ros::ServiceClient set_state_client_;
   ros::ServiceClient go_home_client_;
   ros::ServiceClient suction_client_;
 

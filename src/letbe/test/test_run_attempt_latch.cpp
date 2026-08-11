@@ -1,9 +1,9 @@
 #include <gtest/gtest.h>
 
-#include "letbe/preflight_attempt_latch.h"
+#include "letbe/run_attempt_latch.h"
 
-TEST(PreflightAttemptLatchTest, AllowsOnlyOneAttemptUntilReset) {
-  letbe::PreflightAttemptLatch latch;
+TEST(RunAttemptLatchTest, AllowsOnlyOneAttemptUntilReset) {
+  letbe::RunAttemptLatch latch;
 
   EXPECT_FALSE(latch.attempted());
   EXPECT_TRUE(latch.TryBegin());
@@ -15,8 +15,8 @@ TEST(PreflightAttemptLatchTest, AllowsOnlyOneAttemptUntilReset) {
   EXPECT_TRUE(latch.TryBegin());
 }
 
-TEST(PreflightAttemptLatchTest, FailedAttemptBlocksFramesUntilReset) {
-  letbe::PreflightAttemptLatch latch;
+TEST(RunAttemptLatchTest, FailedAttemptBlocksFramesUntilReset) {
+  letbe::RunAttemptLatch latch;
 
   EXPECT_TRUE(latch.ShouldProcessFrame());
   ASSERT_TRUE(latch.TryBegin());

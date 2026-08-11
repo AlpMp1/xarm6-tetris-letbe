@@ -39,37 +39,46 @@ TEST(PublicRepositoryContract, ShipsWithSafeRuntimeDefaults) {
 
   EXPECT_NE(config.find("ip_address: \"\""), std::string::npos);
   EXPECT_NE(config.find("dry_run: true"), std::string::npos);
-  EXPECT_NE(config.find("safety_enabled: true"), std::string::npos);
   EXPECT_NE(config.find("transfer_motion:\n  enabled: false"),
             std::string::npos);
-  EXPECT_NE(config.find("preflight_enabled: true"), std::string::npos);
+  EXPECT_NE(config.find("preparation_ik_attempts: 3"), std::string::npos);
+  EXPECT_NE(config.find("joint_speed_deg_s: 80.0"), std::string::npos);
+  EXPECT_NE(config.find("max_j6_jump_deg: 180.0"), std::string::npos);
   EXPECT_EQ(Count(config, "stable_green_enabled:"), 1U);
 }
 
 TEST(PublicRepositoryContract, DoesNotDependOnDeveloperWorkspacePath) {
   const std::string config = ReadFile(LETBE_APP_CONFIG_PATH);
   const std::string ui = ReadFile(LETBE_CALIBRATION_UI_SOURCE_PATH);
-  const std::string report = ReadFile(LETBE_SPEED_REPORT_SOURCE_PATH);
+  const std::string planner = ReadFile(LETBE_PLANNER_SOURCE_PATH);
+  const std::string move_service = ReadFile(LETBE_MOVE_SERVICE_SOURCE_PATH);
 
-  EXPECT_EQ(config.find("/home/lhy/xarm_ws"), std::string::npos);
-  EXPECT_EQ(ui.find("/home/lhy/xarm_ws"), std::string::npos);
-  EXPECT_EQ(report.find("/home/lhy/xarm_ws"), std::string::npos);
+  EXPECT_EQ(config.find("/home/"), std::string::npos);
+  EXPECT_EQ(ui.find("/home/"), std::string::npos);
+  EXPECT_EQ(planner.find("/home/"), std::string::npos);
+  EXPECT_EQ(move_service.find("/home/"), std::string::npos);
 }
 
-TEST(PublicRepositoryContract, FullRunUsesExactMixedControllerCheck) {
+TEST(PublicRepositoryContract, FullRunUsesBoundedTransferAndRuntimeFallback) {
   const std::string planner = ReadFile(LETBE_PLANNER_SOURCE_PATH);
-  const std::size_t begin =
-      planner.find("PathCheckResult CheckMotionCandidatePath(");
-  ASSERT_NE(begin, std::string::npos);
-  const std::size_t end = planner.find("\n  bool ", begin + 1);
-  ASSERT_NE(end, std::string::npos);
-  const std::string function = planner.substr(begin, end - begin);
+  const std::string move_service = ReadFile(LETBE_MOVE_SERVICE_SOURCE_PATH);
 
-  EXPECT_NE(std::string::npos, function.find("CheckMotionPath"));
-  EXPECT_EQ(std::string::npos, function.find("CheckJointPath"));
-  EXPECT_EQ(std::string::npos, function.find("CheckCartesianPath"));
-  EXPECT_NE(std::string::npos,
-            planner.find("BuildControllerMotionPlan("));
+  EXPECT_NE(planner.find("SelectExecutionRoute("), std::string::npos);
+  EXPECT_NE(planner.find("PrepareTransferCommands("), std::string::npos);
+  EXPECT_EQ(planner.find("PreflightRun("), std::string::npos);
+  EXPECT_EQ(planner.find("BuildControllerMotionPlan("), std::string::npos);
+  EXPECT_NE(move_service.find("SelectLiveJointCandidate("),
+            std::string::npos);
+  EXPECT_NE(move_service.find(
+                "JointTransferRequested(config_.transfer_motion.enabled"),
+            std::string::npos);
+  EXPECT_NE(move_service.find("service.request.data = 4"),
+            std::string::npos);
+  EXPECT_NE(move_service.find("CheckJointPath("), std::string::npos);
+  EXPECT_NE(move_service.find("{before.joints, target}"),
+            std::string::npos);
+  EXPECT_NE(move_service.find("MovePose(cartesian_target, false)"),
+            std::string::npos);
 }
 
 }  // namespace

@@ -22,7 +22,6 @@ ArrivalLimits SafeLimits() {
   ArrivalLimits limits;
   limits.deadline_sec = 10.0;
   limits.feedback_timeout_sec = 1.0;
-  limits.hard_j6_limit_rad = kPi;
   limits.stable_samples = 3;
   return limits;
 }
@@ -30,6 +29,7 @@ ArrivalLimits SafeLimits() {
 RobotStateSnapshot StateAt(double received_at_sec) {
   RobotStateSnapshot state;
   state.available = true;
+  state.state = 2;
   state.received_at_sec = received_at_sec;
   return state;
 }
@@ -57,27 +57,17 @@ TEST(ArrivalMonitorTest, FailsOnControllerErrorBeforeTargetChecks) {
   EXPECT_EQ(observed.result.code, MotionErrorCode::kRobotError);
 }
 
-TEST(ArrivalMonitorTest, FailsAtHardJ6Boundary) {
-  ArrivalMonitor monitor(ArrivalTarget::Joint(Joint6{}), SafeLimits());
-  RobotStateSnapshot state = StateAt(1.0);
-  state.joints[5] = kPi;
-  const auto observed = monitor.Observe(state, 1.1);
-  EXPECT_EQ(observed.state, WaitState::kFailed);
-  EXPECT_EQ(observed.result.code, MotionErrorCode::kHardJ6Limit);
-}
-
-TEST(ArrivalMonitorTest, MeasuresHardLimitFromConfiguredCenter) {
-  ArrivalLimits limits = SafeLimits();
-  limits.j6_center_rad = 2.8;
-  limits.hard_j6_limit_rad = 0.2;
-  limits.stable_samples = 1;
+TEST(ArrivalMonitorTest, DoesNotApplyAnApplicationJ6HardLimit) {
   Joint6 target{};
-  target[5] = 2.9;
+  target[5] = 190.0 * kPi / 180.0;
+  ArrivalLimits limits = SafeLimits();
+  limits.stable_samples = 1;
   ArrivalMonitor monitor(ArrivalTarget::Joint(target), limits);
   RobotStateSnapshot state = StateAt(1.0);
   state.joints = target;
-
-  EXPECT_EQ(monitor.Observe(state, 1.1).state, WaitState::kArrived);
+  const auto observed = monitor.Observe(state, 1.1);
+  EXPECT_EQ(observed.state, WaitState::kArrived);
+  EXPECT_TRUE(observed.result.ok);
 }
 
 TEST(ArrivalMonitorTest, CartesianPositionMatchDoesNotHideOrientationError) {
@@ -114,7 +104,6 @@ TEST(ArrivalMonitorTest, UsesUnwrappedJointDifference) {
   ArrivalTarget arrival = ArrivalTarget::Joint(target);
   arrival.joint_tolerance_rad = 0.05;
   ArrivalLimits limits = SafeLimits();
-  limits.hard_j6_limit_rad = 10.0;
   limits.stable_samples = 1;
   ArrivalMonitor monitor(arrival, limits);
   RobotStateSnapshot state = StateAt(1.0);
@@ -160,6 +149,21 @@ TEST(ArrivalMonitorTest, DoesNotAcceptSingleLuckySample) {
   const auto arrived = monitor.Observe(on_target, 1.2);
   EXPECT_EQ(arrived.state, WaitState::kArrived);
   EXPECT_TRUE(arrived.result.ok);
+}
+
+TEST(ArrivalMonitorTest, JointTargetCannotArriveWhileControllerIsMoving) {
+  ArrivalLimits limits = SafeLimits();
+  limits.stable_samples = 1;
+  ArrivalMonitor monitor(ArrivalTarget::Joint(Joint6{}), limits);
+  RobotStateSnapshot moving = StateAt(1.0);
+  moving.state = 1;
+
+  EXPECT_EQ(monitor.Observe(moving, 1.0).state, WaitState::kWaiting);
+
+  RobotStateSnapshot idle = moving;
+  idle.state = 2;
+  idle.received_at_sec = 1.1;
+  EXPECT_EQ(monitor.Observe(idle, 1.1).state, WaitState::kArrived);
 }
 
 TEST(ArrivalMonitorTest, DoesNotCountTheSameFeedbackFrameMoreThanOnce) {

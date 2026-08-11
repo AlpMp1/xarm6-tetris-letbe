@@ -34,14 +34,12 @@ TEST(CalibrationUiWorkspaceInheritance,
             std::string::npos);
 }
 
-TEST(CalibrationUiWorkspaceInheritance,
-     LegacyWorkspaceArgumentDefaultsEmpty) {
+TEST(CalibrationUiWorkspaceInheritance, WorkspaceArgumentDefaultsEmpty) {
   const std::string launch = ReadFile(LETBE_CALIBRATION_UI_LAUNCH_PATH);
   ASSERT_FALSE(launch.empty());
   EXPECT_NE(launch.find("<arg name=\"workspace_root\" default=\"\"/>"),
             std::string::npos);
-  EXPECT_EQ(launch.find("default=\"/home/lhy/xarm_ws\""),
-            std::string::npos);
+  EXPECT_EQ(launch.find("default=\"/home/"), std::string::npos);
 }
 
 }  // namespace

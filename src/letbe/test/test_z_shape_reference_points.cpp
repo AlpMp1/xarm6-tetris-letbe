@@ -2,7 +2,6 @@
 
 #include <array>
 #include <cmath>
-#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -84,17 +83,7 @@ cv::Point2d ProjectImagePointToCode(const Target& target,
 }
 
 std::string TemplatePath() {
-  const std::vector<std::filesystem::path> candidates = {
-      "/home/lhy/xarm_ws/src/letbe/data/t.txt",
-      "/home/lhy/xarm_ws/src/letbe/letbe/data/t.txt",
-      "../src/letbe/data/t.txt",
-  };
-  for (const std::filesystem::path& candidate : candidates) {
-    if (std::filesystem::exists(candidate)) {
-      return candidate.string();
-    }
-  }
-  return candidates.front().string();
+  return LETBE_TEMPLATE_PATH;
 }
 
 void ExpectZShapePlacementsUseCenter(
@@ -288,7 +277,7 @@ TEST(ZShapeReferencePointsTest, AdvancedStrategyPlacesBrownAtCenter) {
 }
 
 TEST(ZShapeReferencePointsTest, BrownKeepsNoYawEquivalenceByDefault) {
-  EXPECT_DOUBLE_EQ(YawContinuityConfig().brown_equivalence_deg, 0.0);
+  EXPECT_DOUBLE_EQ(YawEquivalenceConfig().brown_equivalence_deg, 0.0);
 }
 
 }  // namespace

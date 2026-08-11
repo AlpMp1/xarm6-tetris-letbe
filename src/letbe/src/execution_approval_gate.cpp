@@ -3,13 +3,11 @@
 namespace letbe {
 
 bool ManualExecutionApprovalRequired(
-    bool dry_run, const J6ControlConfig& j6,
-    const TransferMotionConfig& transfer) {
+    bool dry_run, const TransferMotionConfig& transfer) {
   if (dry_run) {
     return false;
   }
-  return j6.continuity_enabled ||
-         (transfer.enabled && transfer.mode == "joint_ik");
+  return transfer.enabled;
 }
 
 void ExecutionApprovalGate::Begin(bool manual_approval_required) {
@@ -18,7 +16,7 @@ void ExecutionApprovalGate::Begin(bool manual_approval_required) {
   state_ = State::kPlanning;
 }
 
-void ExecutionApprovalGate::MarkPreflightComplete() {
+void ExecutionApprovalGate::MarkPreparationComplete() {
   std::lock_guard<std::mutex> lock(mutex_);
   if (state_ != State::kPlanning) {
     return;

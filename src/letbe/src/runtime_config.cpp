@@ -36,21 +36,6 @@ bool XmlRpcToString(const XmlRpc::XmlRpcValue& value, std::string* out) {
   return true;
 }
 
-std::string NormalizeMotionProfileName(std::string value) {
-  for (char& c : value) {
-    c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-  }
-  if (value == "a" || value == "debug" || value == "existing" ||
-      value == "precise") {
-    return "debug";
-  }
-  if (value == "b" || value == "continuous" || value == "learning" ||
-      value == "reference") {
-    return "continuous";
-  }
-  return value;
-}
-
 std::string NormalizeTaskEntryMode(std::string value) {
   for (char& c : value) {
     c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -91,44 +76,6 @@ std::string NormalizeRequiredStrategyMode(std::string value) {
     return "precomputed_color_diversity";
   }
   return value;
-}
-
-void ReadMotionPathProfile(ros::NodeHandle& nh,
-                           const std::string& prefix,
-                           MotionPathProfile* profile) {
-  if (profile == nullptr) {
-    return;
-  }
-  nh.param(prefix + "/pick_approach_mvradii",
-           profile->pick_approach_mvradii,
-           profile->pick_approach_mvradii);
-  nh.param(prefix + "/pick_descend_mvradii",
-           profile->pick_descend_mvradii,
-           profile->pick_descend_mvradii);
-  nh.param(prefix + "/pick_lift_mvradii",
-           profile->pick_lift_mvradii,
-           profile->pick_lift_mvradii);
-  nh.param(prefix + "/place_approach_mvradii",
-           profile->place_approach_mvradii,
-           profile->place_approach_mvradii);
-  nh.param(prefix + "/place_descend_mvradii",
-           profile->place_descend_mvradii,
-           profile->place_descend_mvradii);
-  nh.param(prefix + "/place_lift_mvradii",
-           profile->place_lift_mvradii,
-           profile->place_lift_mvradii);
-  nh.param(prefix + "/wait_at_pick_approach",
-           profile->wait_at_pick_approach,
-           profile->wait_at_pick_approach);
-  nh.param(prefix + "/wait_at_pick_lift",
-           profile->wait_at_pick_lift,
-           profile->wait_at_pick_lift);
-  nh.param(prefix + "/wait_at_place_approach",
-           profile->wait_at_place_approach,
-           profile->wait_at_place_approach);
-  nh.param(prefix + "/wait_at_place_lift",
-           profile->wait_at_place_lift,
-           profile->wait_at_place_lift);
 }
 
 template <size_t N>
@@ -987,7 +934,9 @@ bool ValidateRuntimeConfig(const AppConfig& config, std::string* error) {
       !non_negative(move.place_release_above_delta_mm,
                     "move_service/place_release_above_delta_mm") ||
       !non_negative(move.place_release_above_dwell_sec,
-                    "move_service/place_release_above_dwell_sec")) {
+                    "move_service/place_release_above_dwell_sec") ||
+      !positive(move.feedback_timeout_sec,
+                "move_service/feedback_timeout_sec")) {
     return false;
   }
   const auto validate_height_model = [&](const HeightModel2D& model,
@@ -1022,68 +971,10 @@ bool ValidateRuntimeConfig(const AppConfig& config, std::string* error) {
     return false;
   }
 
-  const J6ControlConfig& j6 = config.j6_control;
-  if (!finite(j6.center_deg, "j6_control/center_deg") ||
-      !positive(j6.planning_limit_deg,
-                "j6_control/planning_limit_deg") ||
-      !positive(j6.hard_limit_deg, "j6_control/hard_limit_deg")) {
-    return false;
-  }
-  if (j6.hard_limit_deg > 360.0) {
-    return fail("j6_control/hard_limit_deg", "must be <= 360");
-  }
-  if (j6.planning_limit_deg >= j6.hard_limit_deg) {
-    return fail("j6_control/planning_limit_deg",
-                "must be less than j6_control/hard_limit_deg");
-  }
-  if (!positive(j6.prediction_margin_deg,
-                "j6_control/prediction_margin_deg")) {
-    return false;
-  }
-  if (j6.prediction_margin_deg >
-      j6.hard_limit_deg - j6.planning_limit_deg) {
-    return fail("j6_control/prediction_margin_deg",
-                "must fit between the planning and hard limits");
-  }
-  if (!finite(j6.unwind_target_deg, "j6_control/unwind_target_deg")) {
-    return false;
-  }
-  if (std::abs(j6.unwind_target_deg - j6.center_deg) >=
-      j6.planning_limit_deg) {
-    return fail("j6_control/unwind_target_deg",
-                "must be strictly inside the planning range around center_deg");
-  }
-  if (!finite(j6.unwind_speed_deg_s,
-              "j6_control/unwind_speed_deg_s")) {
-    return false;
-  }
-  if (j6.unwind_speed_deg_s < 20.0 || j6.unwind_speed_deg_s > 120.0) {
-    return fail("j6_control/unwind_speed_deg_s", "must be in [20,120]");
-  }
-  if (!positive(j6.unwind_acc_deg_s2,
-                "j6_control/unwind_acc_deg_s2") ||
-      !positive(j6.unwind_tolerance_deg,
-                "j6_control/unwind_tolerance_deg") ||
-      !positive(j6.unwind_timeout_sec,
-                "j6_control/unwind_timeout_sec") ||
-      !positive(j6.feedback_timeout_sec,
-                "j6_control/feedback_timeout_sec") ||
-      !positive(j6.cartesian_sample_translation_mm,
-                "j6_control/cartesian_sample_translation_mm") ||
-      !positive(j6.cartesian_sample_rotation_deg,
-                "j6_control/cartesian_sample_rotation_deg")) {
-    return false;
-  }
-  if (!execution.dry_run && j6.formal_run_requires_safety &&
-      !j6.safety_enabled) {
-    return fail("j6_control/safety_enabled",
-                "must be true for a formal run");
-  }
-
   const TransferMotionConfig& transfer = config.transfer_motion;
-  if (transfer.mode != "cartesian" && transfer.mode != "joint_ik") {
-    return fail("transfer_motion/mode",
-                "must be cartesian or joint_ik");
+  if (transfer.preparation_ik_attempts < 1 ||
+      transfer.preparation_ik_attempts > 5) {
+    return fail("transfer_motion/preparation_ik_attempts", "must be in 1..5");
   }
   if (!positive(transfer.joint_speed_deg_s,
                 "transfer_motion/joint_speed_deg_s") ||
@@ -1093,9 +984,20 @@ bool ValidateRuntimeConfig(const AppConfig& config, std::string* error) {
                 "transfer_motion/joint_tolerance_deg") ||
       !positive(transfer.timeout_sec,
                 "transfer_motion/timeout_sec") ||
-      !positive(transfer.max_joint_jump_deg,
-                "transfer_motion/max_joint_jump_deg")) {
+      !positive(transfer.max_other_joint_jump_deg,
+                "transfer_motion/max_other_joint_jump_deg") ||
+      !positive(transfer.max_j6_jump_deg,
+                "transfer_motion/max_j6_jump_deg")) {
     return false;
+  }
+  if (transfer.joint_speed_deg_s > 120.0) {
+    return fail("transfer_motion/joint_speed_deg_s", "must be <= 120");
+  }
+  if (transfer.joint_tolerance_deg > 5.0) {
+    return fail("transfer_motion/joint_tolerance_deg", "must be <= 5");
+  }
+  if (transfer.max_j6_jump_deg > 180.0) {
+    return fail("transfer_motion/max_j6_jump_deg", "must be <= 180");
   }
 
   const StrategyConfig& strategy = config.strategy;
@@ -1444,102 +1346,40 @@ bool LoadConfig(ros::NodeHandle& private_nh, AppConfig* config, std::string* err
                    config->strategy.advanced_fallback_to_support_first,
                    config->strategy.advanced_fallback_to_support_first);
 
-  private_nh.param("yaw_continuity/enabled",
-                   config->yaw_continuity.enabled,
-                   config->yaw_continuity.enabled);
-  private_nh.param("yaw_continuity/pick_yaw_mode",
-                   config->yaw_continuity.pick_yaw_mode,
-                   config->yaw_continuity.pick_yaw_mode);
-  private_nh.param("yaw_continuity/place_yaw_equivalence_enabled",
-                   config->yaw_continuity.place_yaw_equivalence_enabled,
-                   config->yaw_continuity.place_yaw_equivalence_enabled);
-  private_nh.param("yaw_continuity/square_equivalence_deg",
-                   config->yaw_continuity.square_equivalence_deg,
-                   config->yaw_continuity.square_equivalence_deg);
-  private_nh.param("yaw_continuity/line_equivalence_deg",
-                   config->yaw_continuity.line_equivalence_deg,
-                   config->yaw_continuity.line_equivalence_deg);
-  private_nh.param("yaw_continuity/l_equivalence_deg",
-                   config->yaw_continuity.l_equivalence_deg,
-                   config->yaw_continuity.l_equivalence_deg);
-  private_nh.param("yaw_continuity/coded_equivalence_deg",
-                   config->yaw_continuity.coded_equivalence_deg,
-                   config->yaw_continuity.coded_equivalence_deg);
-  private_nh.param("yaw_continuity/green_equivalence_deg",
-                   config->yaw_continuity.green_equivalence_deg,
-                   config->yaw_continuity.green_equivalence_deg);
-  private_nh.param("yaw_continuity/blue_equivalence_deg",
-                   config->yaw_continuity.blue_equivalence_deg,
-                   config->yaw_continuity.blue_equivalence_deg);
-  private_nh.param("yaw_continuity/brown_equivalence_deg",
-                   config->yaw_continuity.brown_equivalence_deg,
-                   config->yaw_continuity.brown_equivalence_deg);
-  private_nh.param("yaw_continuity/interpolation_min_total_distance_mm",
-                   config->yaw_continuity.interpolation_min_total_distance_mm,
-                   config->yaw_continuity.interpolation_min_total_distance_mm);
-  private_nh.param("yaw_continuity/log_each_command",
-                   config->yaw_continuity.log_each_command,
-                   config->yaw_continuity.log_each_command);
-
-  private_nh.param("j6_control/safety_enabled",
-                   config->j6_control.safety_enabled,
-                   config->j6_control.safety_enabled);
-  private_nh.param("j6_control/auto_unwind_enabled",
-                   config->j6_control.auto_unwind_enabled,
-                   config->j6_control.auto_unwind_enabled);
-  private_nh.param("j6_control/continuity_enabled",
-                   config->j6_control.continuity_enabled,
-                   config->j6_control.continuity_enabled);
-  private_nh.param("j6_control/formal_run_requires_safety",
-                   config->j6_control.formal_run_requires_safety,
-                   config->j6_control.formal_run_requires_safety);
-  private_nh.param("j6_control/center_deg", config->j6_control.center_deg,
-                   config->j6_control.center_deg);
-  private_nh.param("j6_control/planning_limit_deg",
-                   config->j6_control.planning_limit_deg,
-                   config->j6_control.planning_limit_deg);
-  private_nh.param("j6_control/hard_limit_deg",
-                   config->j6_control.hard_limit_deg,
-                   config->j6_control.hard_limit_deg);
-  private_nh.param("j6_control/prediction_margin_deg",
-                   config->j6_control.prediction_margin_deg,
-                   config->j6_control.prediction_margin_deg);
-  private_nh.param("j6_control/unwind_target_deg",
-                   config->j6_control.unwind_target_deg,
-                   config->j6_control.unwind_target_deg);
-  private_nh.param("j6_control/unwind_speed_deg_s",
-                   config->j6_control.unwind_speed_deg_s,
-                   config->j6_control.unwind_speed_deg_s);
-  private_nh.param("j6_control/unwind_acc_deg_s2",
-                   config->j6_control.unwind_acc_deg_s2,
-                   config->j6_control.unwind_acc_deg_s2);
-  private_nh.param("j6_control/unwind_tolerance_deg",
-                   config->j6_control.unwind_tolerance_deg,
-                   config->j6_control.unwind_tolerance_deg);
-  private_nh.param("j6_control/unwind_timeout_sec",
-                   config->j6_control.unwind_timeout_sec,
-                   config->j6_control.unwind_timeout_sec);
-  private_nh.param("j6_control/feedback_timeout_sec",
-                   config->j6_control.feedback_timeout_sec,
-                   config->j6_control.feedback_timeout_sec);
-  private_nh.param("j6_control/cartesian_sample_translation_mm",
-                   config->j6_control.cartesian_sample_translation_mm,
-                   config->j6_control.cartesian_sample_translation_mm);
-  private_nh.param("j6_control/cartesian_sample_rotation_deg",
-                   config->j6_control.cartesian_sample_rotation_deg,
-                   config->j6_control.cartesian_sample_rotation_deg);
+  private_nh.param("yaw_equivalence/place_yaw_equivalence_enabled",
+                   config->yaw_equivalence.place_yaw_equivalence_enabled,
+                   config->yaw_equivalence.place_yaw_equivalence_enabled);
+  private_nh.param("yaw_equivalence/square_equivalence_deg",
+                   config->yaw_equivalence.square_equivalence_deg,
+                   config->yaw_equivalence.square_equivalence_deg);
+  private_nh.param("yaw_equivalence/line_equivalence_deg",
+                   config->yaw_equivalence.line_equivalence_deg,
+                   config->yaw_equivalence.line_equivalence_deg);
+  private_nh.param("yaw_equivalence/l_equivalence_deg",
+                   config->yaw_equivalence.l_equivalence_deg,
+                   config->yaw_equivalence.l_equivalence_deg);
+  private_nh.param("yaw_equivalence/coded_equivalence_deg",
+                   config->yaw_equivalence.coded_equivalence_deg,
+                   config->yaw_equivalence.coded_equivalence_deg);
+  private_nh.param("yaw_equivalence/green_equivalence_deg",
+                   config->yaw_equivalence.green_equivalence_deg,
+                   config->yaw_equivalence.green_equivalence_deg);
+  private_nh.param("yaw_equivalence/blue_equivalence_deg",
+                   config->yaw_equivalence.blue_equivalence_deg,
+                   config->yaw_equivalence.blue_equivalence_deg);
+  private_nh.param("yaw_equivalence/brown_equivalence_deg",
+                   config->yaw_equivalence.brown_equivalence_deg,
+                   config->yaw_equivalence.brown_equivalence_deg);
+  private_nh.param("yaw_equivalence/log_each_command",
+                   config->yaw_equivalence.log_each_command,
+                   config->yaw_equivalence.log_each_command);
 
   private_nh.param("transfer_motion/enabled",
                    config->transfer_motion.enabled,
                    config->transfer_motion.enabled);
-  private_nh.param("transfer_motion/mode", config->transfer_motion.mode,
-                   config->transfer_motion.mode);
-  private_nh.param("transfer_motion/preflight_enabled",
-                   config->transfer_motion.preflight_enabled,
-                   config->transfer_motion.preflight_enabled);
-  private_nh.param("transfer_motion/fallback_before_pick",
-                   config->transfer_motion.fallback_before_pick,
-                   config->transfer_motion.fallback_before_pick);
+  private_nh.param("transfer_motion/preparation_ik_attempts",
+                   config->transfer_motion.preparation_ik_attempts,
+                   config->transfer_motion.preparation_ik_attempts);
   private_nh.param("transfer_motion/joint_speed_deg_s",
                    config->transfer_motion.joint_speed_deg_s,
                    config->transfer_motion.joint_speed_deg_s);
@@ -1552,9 +1392,12 @@ bool LoadConfig(ros::NodeHandle& private_nh, AppConfig* config, std::string* err
   private_nh.param("transfer_motion/timeout_sec",
                    config->transfer_motion.timeout_sec,
                    config->transfer_motion.timeout_sec);
-  private_nh.param("transfer_motion/max_joint_jump_deg",
-                   config->transfer_motion.max_joint_jump_deg,
-                   config->transfer_motion.max_joint_jump_deg);
+  private_nh.param("transfer_motion/max_other_joint_jump_deg",
+                   config->transfer_motion.max_other_joint_jump_deg,
+                   config->transfer_motion.max_other_joint_jump_deg);
+  private_nh.param("transfer_motion/max_j6_jump_deg",
+                   config->transfer_motion.max_j6_jump_deg,
+                   config->transfer_motion.max_j6_jump_deg);
 
   private_nh.param("path_optimization/enabled",
                    config->path_optimization.enabled,
@@ -1574,12 +1417,6 @@ bool LoadConfig(ros::NodeHandle& private_nh, AppConfig* config, std::string* err
   private_nh.param("path_optimization/rotation_norm_rad",
                    config->path_optimization.rotation_norm_rad,
                    config->path_optimization.rotation_norm_rad);
-  private_nh.param("path_optimization/beam_width",
-                   config->path_optimization.beam_width,
-                   config->path_optimization.beam_width);
-  private_nh.param("path_optimization/max_expand_per_state",
-                   config->path_optimization.max_expand_per_state,
-                   config->path_optimization.max_expand_per_state);
   private_nh.param("path_optimization/log_summary",
                    config->path_optimization.log_summary,
                    config->path_optimization.log_summary);
@@ -1765,6 +1602,9 @@ bool LoadConfig(ros::NodeHandle& private_nh, AppConfig* config, std::string* err
   private_nh.param("move_service/wait_timeout_sec",
                    config->move_service.wait_timeout_sec,
                    config->move_service.wait_timeout_sec);
+  private_nh.param("move_service/feedback_timeout_sec",
+                   config->move_service.feedback_timeout_sec,
+                   config->move_service.feedback_timeout_sec);
   private_nh.param("move_service/up_height_mm",
                    config->move_service.up_height_mm,
                    config->move_service.up_height_mm);
@@ -1795,31 +1635,6 @@ bool LoadConfig(ros::NodeHandle& private_nh, AppConfig* config, std::string* err
   private_nh.param("move_service/place_yaw_pi_guard_replacement_rad",
                    config->move_service.place_yaw_pi_guard_replacement_rad,
                    config->move_service.place_yaw_pi_guard_replacement_rad);
-  private_nh.param("move_service/motion_profile",
-                   config->move_service.motion_profile,
-                   config->move_service.motion_profile);
-  config->move_service.motion_profile =
-      NormalizeMotionProfileName(config->move_service.motion_profile);
-  if (config->move_service.motion_profile != "debug" &&
-      config->move_service.motion_profile != "continuous") {
-    if (error != nullptr) {
-      *error = "move_service/motion_profile must be debug/A or continuous/B";
-    }
-    return false;
-  }
-  private_nh.param("move_service/motion_queue_sleep_sec",
-                   config->move_service.motion_queue_sleep_sec,
-                   config->move_service.motion_queue_sleep_sec);
-  ReadMotionPathProfile(private_nh, "move_service/debug_profile",
-                        &config->move_service.debug_profile);
-  ReadMotionPathProfile(private_nh, "move_service/continuous_profile",
-                        &config->move_service.continuous_profile);
-  private_nh.param("move_service/pick_reach_warn_radius_mm",
-                   config->move_service.pick_reach_warn_radius_mm,
-                   config->move_service.pick_reach_warn_radius_mm);
-  private_nh.param("move_service/pick_reach_hard_limit_radius_mm",
-                   config->move_service.pick_reach_hard_limit_radius_mm,
-                   config->move_service.pick_reach_hard_limit_radius_mm);
   private_nh.param("move_service/place_release_above_enabled",
                    config->move_service.place_release_above_enabled,
                    config->move_service.place_release_above_enabled);
@@ -1951,9 +1766,9 @@ std::string DescribeConfig(const AppConfig& config) {
       << ",fallback:"
       << (config.strategy.advanced_fallback_to_support_first ? "true" : "false")
       << "}"
-      << ", yaw_continuity="
-      << (config.yaw_continuity.enabled ? "true" : "false")
-      << ", yaw_pick_mode=" << config.yaw_continuity.pick_yaw_mode
+      << ", yaw_equivalence="
+      << (config.yaw_equivalence.place_yaw_equivalence_enabled ? "true"
+                                                               : "false")
       << ", path_optimization="
       << (config.path_optimization.enabled ? "true" : "false")
       << ", path_mode=" << config.path_optimization.mode

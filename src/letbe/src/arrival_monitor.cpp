@@ -67,12 +67,10 @@ bool ArrivalMonitor::TargetIsValid() const {
   }
   if (!std::isfinite(limits_.deadline_sec) ||
       !std::isfinite(limits_.feedback_timeout_sec) ||
-      !std::isfinite(limits_.j6_center_rad) ||
-      !std::isfinite(limits_.hard_j6_limit_rad) ||
       (limits_.feedback_after_sec.has_value() &&
        !std::isfinite(*limits_.feedback_after_sec)) ||
       limits_.feedback_timeout_sec <= 0.0 ||
-      limits_.hard_j6_limit_rad <= 0.0 || limits_.stable_samples <= 0) {
+      limits_.stable_samples <= 0) {
     return false;
   }
   if (target_.space == ArrivalSpace::kCartesian) {
@@ -129,11 +127,6 @@ ArrivalObservation ArrivalMonitor::Observe(const RobotStateSnapshot& state,
     return Fail(MotionErrorCode::kRobotError,
                 "robot reports a controller error", state);
   }
-  if (std::abs(state.joints[5] - limits_.j6_center_rad) >=
-      limits_.hard_j6_limit_rad) {
-    return Fail(MotionErrorCode::kHardJ6Limit,
-                "J6 reached the configured hard limit", state);
-  }
   if (now_sec >= limits_.deadline_sec) {
     return Fail(MotionErrorCode::kTimeout,
                 "motion arrival deadline expired", state);
@@ -159,6 +152,15 @@ ArrivalObservation ArrivalMonitor::Observe(const RobotStateSnapshot& state,
     return waiting;
   }
   last_feedback_sec_ = state.received_at_sec;
+  // xArm feedback state 1 means the controller is still moving and state 2
+  // means the queued motion is complete. Joint arrival must not overlap the
+  // next Cartesian descent merely because a loose tolerance was reached.
+  if (target_.space == ArrivalSpace::kJoint && state.state != 2) {
+    stable_count_ = 0;
+    ArrivalObservation waiting;
+    waiting.result.final_state = state;
+    return waiting;
+  }
   if (!IsWithinTolerance(state)) {
     stable_count_ = 0;
     ArrivalObservation waiting;

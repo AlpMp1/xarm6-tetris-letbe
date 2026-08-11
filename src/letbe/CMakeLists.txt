@@ -50,15 +50,12 @@ include_directories(
 # letbe_core keeps the reusable plain-C++ logic together so both ROS nodes
 # can stay thin and mostly act as glue / orchestration layers.
 add_library(letbe_core
-  src/adaptive_j6_path.cpp
   src/arrival_monitor.cpp
   src/execution_approval_gate.cpp
-  src/j6_run_search.cpp
-  src/controller_motion_plan.cpp
-  src/j6_safety_planner.cpp
+  src/execution_route.cpp
+  src/joint_transfer_candidates.cpp
   src/motion_sequence.cpp
   src/pick_place_waypoints.cpp
-  src/preflight_metrics.cpp
   src/robot_connection.cpp
   src/runtime_config.cpp
   src/runtime_status_json.cpp
@@ -68,10 +65,8 @@ add_library(letbe_core
   src/tray_grid_mvp.cpp
   src/vision_pipeline.cpp
   src/vision_report_io.cpp
-  src/wrist_branch_continuity.cpp
   src/xarm_planning_client.cpp
   src/yaw_candidates.cpp
-  src/yaw_run_search.cpp
 )
 
 add_dependencies(letbe_core
@@ -161,17 +156,6 @@ add_dependencies(vision_top_face_replay_node
   ${catkin_EXPORTED_TARGETS}
 )
 target_link_libraries(vision_top_face_replay_node
-  letbe_core
-  ${catkin_LIBRARIES}
-  ${OpenCV_LIBRARIES}
-)
-
-add_executable(speed_report_compare_node src/speed_report_compare_node.cpp)
-add_dependencies(speed_report_compare_node
-  ${${PROJECT_NAME}_EXPORTED_TARGETS}
-  ${catkin_EXPORTED_TARGETS}
-)
-target_link_libraries(speed_report_compare_node
   letbe_core
   ${catkin_LIBRARIES}
   ${OpenCV_LIBRARIES}
@@ -335,8 +319,8 @@ if(CATKIN_ENABLE_TESTING)
       LETBE_PACKAGE_XML_PATH="${CMAKE_CURRENT_SOURCE_DIR}/package.xml"
       LETBE_APP_CONFIG_PATH="${CMAKE_CURRENT_SOURCE_DIR}/config/app.yaml"
       LETBE_CALIBRATION_UI_SOURCE_PATH="${CMAKE_CURRENT_SOURCE_DIR}/src/calibration_ui_node.cpp"
-      LETBE_SPEED_REPORT_SOURCE_PATH="${CMAKE_CURRENT_SOURCE_DIR}/src/speed_report_compare_node.cpp"
       LETBE_PLANNER_SOURCE_PATH="${CMAKE_CURRENT_SOURCE_DIR}/src/planner_node.cpp"
+      LETBE_MOVE_SERVICE_SOURCE_PATH="${CMAKE_CURRENT_SOURCE_DIR}/src/move_service_node.cpp"
     )
   endif()
 
@@ -396,9 +380,10 @@ if(CATKIN_ENABLE_TESTING)
     )
   endif()
 
-  catkin_add_gtest(test_j6_runtime_config test/test_j6_runtime_config.cpp)
-  if(TARGET test_j6_runtime_config)
-    target_link_libraries(test_j6_runtime_config
+  catkin_add_gtest(test_transfer_runtime_config
+                   test/test_transfer_runtime_config.cpp)
+  if(TARGET test_transfer_runtime_config)
+    target_link_libraries(test_transfer_runtime_config
       letbe_core
       ${OpenCV_LIBRARIES}
     )
@@ -426,11 +411,6 @@ if(CATKIN_ENABLE_TESTING)
     target_link_libraries(test_motion_result letbe_core)
   endif()
 
-  catkin_add_gtest(test_preflight_metrics test/test_preflight_metrics.cpp)
-  if(TARGET test_preflight_metrics)
-    target_link_libraries(test_preflight_metrics letbe_core)
-  endif()
-
   catkin_add_gtest(test_arrival_monitor test/test_arrival_monitor.cpp)
   if(TARGET test_arrival_monitor)
     target_link_libraries(test_arrival_monitor letbe_core)
@@ -441,14 +421,15 @@ if(CATKIN_ENABLE_TESTING)
     target_link_libraries(test_motion_sequence letbe_core)
   endif()
 
+  catkin_add_gtest(test_joint_transfer_candidates
+                   test/test_joint_transfer_candidates.cpp)
+  if(TARGET test_joint_transfer_candidates)
+    target_link_libraries(test_joint_transfer_candidates letbe_core)
+  endif()
+
   catkin_add_gtest(test_yaw_candidates test/test_yaw_candidates.cpp)
   if(TARGET test_yaw_candidates)
     target_link_libraries(test_yaw_candidates letbe_core)
-  endif()
-
-  catkin_add_gtest(test_yaw_run_search test/test_yaw_run_search.cpp)
-  if(TARGET test_yaw_run_search)
-    target_link_libraries(test_yaw_run_search letbe_core)
   endif()
 
   catkin_add_gtest(test_pick_place_waypoints
@@ -457,27 +438,10 @@ if(CATKIN_ENABLE_TESTING)
     target_link_libraries(test_pick_place_waypoints letbe_core)
   endif()
 
-  catkin_add_gtest(test_j6_safety_planner
-                   test/test_j6_safety_planner.cpp)
-  if(TARGET test_j6_safety_planner)
-    target_link_libraries(test_j6_safety_planner letbe_core)
-  endif()
-
-  catkin_add_gtest(test_adaptive_j6_path
-                   test/test_adaptive_j6_path.cpp)
-  if(TARGET test_adaptive_j6_path)
-    target_link_libraries(test_adaptive_j6_path letbe_core)
-  endif()
-
-  catkin_add_gtest(test_j6_run_search test/test_j6_run_search.cpp)
-  if(TARGET test_j6_run_search)
-    target_link_libraries(test_j6_run_search letbe_core)
-  endif()
-
-  catkin_add_gtest(test_preflight_attempt_latch
-                   test/test_preflight_attempt_latch.cpp)
-  if(TARGET test_preflight_attempt_latch)
-    target_link_libraries(test_preflight_attempt_latch letbe_core)
+  catkin_add_gtest(test_run_attempt_latch
+                   test/test_run_attempt_latch.cpp)
+  if(TARGET test_run_attempt_latch)
+    target_link_libraries(test_run_attempt_latch letbe_core)
   endif()
 
   catkin_add_gtest(test_execution_approval_gate
@@ -486,20 +450,19 @@ if(CATKIN_ENABLE_TESTING)
     target_link_libraries(test_execution_approval_gate letbe_core)
   endif()
 
-  catkin_add_gtest(test_calibration_ui_j6_controls
-                   test/test_calibration_ui_j6_controls.cpp)
-  if(TARGET test_calibration_ui_j6_controls)
-    target_link_libraries(test_calibration_ui_j6_controls letbe_core)
-    target_compile_definitions(test_calibration_ui_j6_controls PRIVATE
+  catkin_add_gtest(test_execution_route test/test_execution_route.cpp)
+  if(TARGET test_execution_route)
+    target_link_libraries(test_execution_route letbe_core)
+  endif()
+
+  catkin_add_gtest(test_calibration_ui_transfer_controls
+                   test/test_calibration_ui_transfer_controls.cpp)
+  if(TARGET test_calibration_ui_transfer_controls)
+    target_link_libraries(test_calibration_ui_transfer_controls letbe_core)
+    target_compile_definitions(test_calibration_ui_transfer_controls PRIVATE
       LETBE_UI_NODE_SOURCE_PATH="${CMAKE_CURRENT_SOURCE_DIR}/src/calibration_ui_node.cpp"
       LETBE_RUN_HTML_PATH="${CMAKE_CURRENT_SOURCE_DIR}/web/calibration_ui/run.html"
       LETBE_RUN_JS_PATH="${CMAKE_CURRENT_SOURCE_DIR}/web/calibration_ui/run.js")
-  endif()
-
-  catkin_add_gtest(test_wrist_branch_continuity
-                   test/test_wrist_branch_continuity.cpp)
-  if(TARGET test_wrist_branch_continuity)
-    target_link_libraries(test_wrist_branch_continuity letbe_core)
   endif()
 
   catkin_add_gtest(test_runtime_status_json
@@ -514,14 +477,11 @@ if(CATKIN_ENABLE_TESTING)
     target_link_libraries(test_xarm_planning_client letbe_core)
   endif()
 
-  catkin_add_gtest(test_controller_motion_plan
-                   test/test_controller_motion_plan.cpp)
-  if(TARGET test_controller_motion_plan)
-    target_link_libraries(test_controller_motion_plan letbe_core)
-  endif()
-
   catkin_add_gtest(test_z_shape_reference_points test/test_z_shape_reference_points.cpp)
   if(TARGET test_z_shape_reference_points)
+    target_compile_definitions(test_z_shape_reference_points PRIVATE
+      LETBE_TEMPLATE_PATH="${CMAKE_CURRENT_SOURCE_DIR}/data/t.txt"
+    )
     target_link_libraries(test_z_shape_reference_points
       letbe_core
       ${OpenCV_LIBRARIES}
@@ -530,6 +490,10 @@ if(CATKIN_ENABLE_TESTING)
 
   catkin_add_gtest(test_required_precomputed_strategy test/test_required_precomputed_strategy.cpp)
   if(TARGET test_required_precomputed_strategy)
+    target_compile_definitions(test_required_precomputed_strategy PRIVATE
+      LETBE_TEMPLATE_PATH="${CMAKE_CURRENT_SOURCE_DIR}/data/t.txt"
+      LETBE_REQUIRED_PLAN_PATH="${CMAKE_CURRENT_SOURCE_DIR}/data/required_color_diversity_optimal_plan.txt"
+    )
     target_link_libraries(test_required_precomputed_strategy
       letbe_core
       ${OpenCV_LIBRARIES}
@@ -607,7 +571,7 @@ if(CATKIN_ENABLE_TESTING)
   )
 endif()
 
-install(TARGETS letbe_core letbe_calibration planner_node move_service_node vision_debug_node vision_report_capture_node vision_top_face_replay_node speed_report_compare_node capture_frame_node circle_center_mvp_node tray_grid_mvp_node camera_to_arm_test_node tray_to_arm_test_node vision_pick_verify_node calibration_ui_node bd_csv_inspect bd_pixel_picker bd_square_center_extract bd_xarm_get_pose_ros bd_planar_fit bd_height_fit
+install(TARGETS letbe_core letbe_calibration planner_node move_service_node vision_debug_node vision_report_capture_node vision_top_face_replay_node capture_frame_node circle_center_mvp_node tray_grid_mvp_node camera_to_arm_test_node tray_to_arm_test_node vision_pick_verify_node calibration_ui_node bd_csv_inspect bd_pixel_picker bd_square_center_extract bd_xarm_get_pose_ros bd_planar_fit bd_height_fit
   ARCHIVE DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}
   LIBRARY DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}
   RUNTIME DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION}

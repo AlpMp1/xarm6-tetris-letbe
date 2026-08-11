@@ -6,21 +6,15 @@
 
 namespace {
 
-TEST(ExecutionApprovalGateTest, EnhancedRealRunRequiresManualApproval) {
-  letbe::J6ControlConfig j6;
+TEST(ExecutionApprovalGateTest, OnlyEnabledRealTransferRequiresApproval) {
   letbe::TransferMotionConfig transfer;
 
-  j6.continuity_enabled = true;
-  EXPECT_TRUE(letbe::ManualExecutionApprovalRequired(false, j6, transfer));
-
-  j6.continuity_enabled = false;
   transfer.enabled = true;
-  transfer.mode = "joint_ik";
-  EXPECT_TRUE(letbe::ManualExecutionApprovalRequired(false, j6, transfer));
+  EXPECT_TRUE(letbe::ManualExecutionApprovalRequired(false, transfer));
 
-  transfer.mode = "cartesian";
-  EXPECT_FALSE(letbe::ManualExecutionApprovalRequired(false, j6, transfer));
-  EXPECT_FALSE(letbe::ManualExecutionApprovalRequired(true, j6, transfer));
+  transfer.enabled = false;
+  EXPECT_FALSE(letbe::ManualExecutionApprovalRequired(false, transfer));
+  EXPECT_FALSE(letbe::ManualExecutionApprovalRequired(true, transfer));
 }
 
 TEST(ExecutionApprovalGateTest, ManualRunWaitsThenConsumesOneAuthorization) {
@@ -32,7 +26,7 @@ TEST(ExecutionApprovalGateTest, ManualRunWaitsThenConsumesOneAuthorization) {
   const auto early = gate.TryAuthorize();
   EXPECT_FALSE(early.accepted);
 
-  gate.MarkPreflightComplete();
+  gate.MarkPreparationComplete();
   EXPECT_TRUE(gate.awaiting());
   EXPECT_FALSE(gate.ConsumeReady());
 
@@ -47,23 +41,23 @@ TEST(ExecutionApprovalGateTest, ManualRunWaitsThenConsumesOneAuthorization) {
 TEST(ExecutionApprovalGateTest, NewRunCannotReusePreviousAuthorization) {
   letbe::ExecutionApprovalGate gate;
   gate.Begin(true);
-  gate.MarkPreflightComplete();
+  gate.MarkPreparationComplete();
   ASSERT_TRUE(gate.TryAuthorize().accepted);
   ASSERT_TRUE(gate.ConsumeReady());
 
   gate.Begin(true);
-  gate.MarkPreflightComplete();
+  gate.MarkPreparationComplete();
   EXPECT_TRUE(gate.awaiting());
   EXPECT_FALSE(gate.authorized());
   EXPECT_FALSE(gate.ConsumeReady());
 }
 
-TEST(ExecutionApprovalGateTest, AutomaticRunIsReadyAfterPreflightOnlyOnce) {
+TEST(ExecutionApprovalGateTest, AutomaticRunIsReadyAfterPreparationOnlyOnce) {
   letbe::ExecutionApprovalGate gate;
   gate.Begin(false);
 
   EXPECT_FALSE(gate.ConsumeReady());
-  gate.MarkPreflightComplete();
+  gate.MarkPreparationComplete();
   EXPECT_FALSE(gate.awaiting());
   EXPECT_TRUE(gate.ConsumeReady());
   EXPECT_FALSE(gate.ConsumeReady());

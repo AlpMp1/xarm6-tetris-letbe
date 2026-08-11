@@ -63,7 +63,7 @@ BROWN 先进入 coded piece 类，再读取归一化 2×3 内码。允许的 Ham
 | RED 长条 | 1×4 顶面整体中心 |
 | YELLOW/PURPLE L | 长边中间格，可加配置 offset |
 | GREEN/BLUE Z/S | 归一化外接矩形中心 |
-| BROWN T | 默认仍使用 legacy，可单独启用 stable |
+| BROWN T | 默认使用配置参考点，可单独启用 stable 中心参考 |
 
 annotated 图同时表达抓点模式和顶面结果；修改配置时应先看红点在图上的移动，再讨论机械臂
 X/Y 偏差。图像坐标方向和机器人坐标方向不同，不能直接把像素 offset 当毫米 offset。

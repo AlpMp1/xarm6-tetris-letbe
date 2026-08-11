@@ -1,125 +1,114 @@
 # 总体架构
 
-## 1. 设计边界
+## 1. 工程边界
 
-`letbe` 是竞赛任务后端与本地浏览器控制面的组合，不是通用机械臂框架。它解决四件事：
+`letbe` 是单臂组任务的 ROS1 后端和本地浏览器控制面，不是通用机械臂框架。它完成：
 
-1. 把固定拍照姿态下的 rectified 彩色图变成块类型、顶面抓点和姿态。
-2. 把图像/棋盘坐标转换为机械臂抓取与放置坐标。
-3. 生成满足任务规则的放置方案，并为同色实物块选择执行次序。
-4. 在 xArm ROS 服务之上执行抓放，同时进行 J6 规划、预检和实时保护。
+1. 固定拍照姿态下的图像矫正、方块分类、顶面抓点与姿态估计；
+2. 取料区和放置区的像素/棋盘坐标到机械臂坐标变换；
+3. 必选或进阶拼装策略、同色实物分配与路径代价优化；
+4. xArm6 抓放、吸盘控制、到位监控，以及可选的高位关节转运。
 
-相机虽然安装在末端并随机械臂运动，但正式识别只在 `standby_pose` 拍照。机械臂离开
-该姿态后不会依据连续图像修正路径，因此坐标模型属于固定视角的平面标定，不是眼在手上
-视觉伺服。
+相机安装在末端，但正式识别只发生在 `execution.standby_pose`。离开拍照姿态后没有视觉
+伺服，因此当前模型是固定视角平面标定。
 
 ## 2. 运行结构
 
 ```text
 浏览器 /run.html
-      │ HTTP
+      │ HTTP/JSON
       ▼
 calibration_ui_node
-      ├── 启停 orbbec_camera
-      ├── 启停 image_proc（image_raw + camera_info → image_rect_color）
-      ├── 按页面 IP 启停 xarm6_server.launch
-      ├── 写入 app.yaml（写前校验并生成备份）
-      ├── 管理标定采样/拟合/回写
-      └── 启动 full_system.launch
+      ├── 相机与 image_proc
+      ├── 页面 IP → xarm6_server.launch
+      ├── app.yaml 校验、备份、写入
+      └── full_system.launch
                 │
         ┌───────┴────────┐
         ▼                ▼
  planner_node      move_service_node
- 视觉/策略/预检      单步抓放执行器
+ 视觉/策略/候选准备   单块抓放/实时转运选择
         │ /letbe/move_once │
         └───────────────►│
                          ▼
-                   xArm ROS 服务与状态
+                    xArm ROS 服务
 ```
 
-`calibration_ui_node` 是进程管理器和本地 HTTP 服务。它继承启动它的 ROS 环境，不会
-在子进程中硬编码 source 某个工作空间。因此必须从正确 source 的终端启动控制页。
+控制页继承启动终端已经 source 的 ROS 环境，不硬编码工作空间。必须从正确工作空间启动。
 
-## 3. 主节点职责
+## 3. 节点职责
 
 ### `calibration_ui_node`
 
-- 提供 `web/calibration_ui` 静态页面和 JSON 接口。
-- 启停相机、`image_proc`、xArm 驱动和任务运行进程。
-- 订阅原图、annotated 图、机械臂状态、规划状态和执行状态。
-- 只有收到新鲜 `/xarm/xarm_states`、用户确认当前标定且运行配置校验通过，才允许正式任务。
-- 页面保存参数会更新 `config/app.yaml`，并返回备份路径。
-- 提供显式 `go_home` 与预检后执行授权；运行进程活动时拒绝并发回零。
+- 提供控制页和 JSON API；
+- 启停相机、矫正图、xArm 驱动和任务进程；
+- 允许在页面修改同型号机械臂 IP，重启驱动后使用新地址；
+- 只有 xArm 反馈新鲜、连接就绪且用户确认标定后才开放正式任务；
+- 保存配置前校验类型和范围，并生成备份；
+- 提供拍照位姿、任务旁回零和高位转运的“开始执行”按钮。
 
 ### `planner_node`
 
-- 移动到固定拍照姿态，订阅 `/camera/color/image_rect_color`。
-- 执行视觉链路、35 块门槛、必选或进阶策略、坐标变换和路径分配。
-- 实机模式下调用 xArm IK/FK 与混合原语 only-check 服务，生成冻结的全轮 J6 计划。
-- 增强 J6 模式下等待 `/letbe/authorize_execution` 的单轮授权，并在授权后复核实时状态。
-- 发布 `/letbe/planning_status` 和 `/letbe/vision/annotated`。
-- 逐步调用 `/letbe/move_once`，不直接实现吸盘抓放细节。
+- 到拍照姿态，运行视觉、数量门槛、策略、坐标变换和同色分配；
+- 抓取 yaw 固定使用配置，放置 yaw 只应用形状允许的语义等价角；
+- 高位关节转运关闭时，直接逐步调度原笛卡尔抓放；
+- 开启时，每步最多进行 `preparation_ik_attempts` 次端点 IK，并用 FK 验证，随后等待一次
+  人工执行授权；准备失败的步骤保留为笛卡尔回退，不阻断整轮；
+- 发布 annotated 图和规划状态，逐步调用 `/letbe/move_once`。
 
 ### `move_service_node`
 
-- 提供 `/letbe/move_once`，一次请求代表一个块的完整抓取和放置。
-- 执行接近、下降、吸取、抬升、高位传送、下降、释放和撤离。
-- 选择笛卡尔或预检后的关节高位传送，并在运动期间读取真实关节反馈。
-- 在携带状态、J6 硬限位、超时、服务返回值等条件异常时明确失败。
-- 发布 `/letbe/execution_status`。
+- 一次 `/letbe/move_once` 完成一个方块的抓取、转运、放置；
+- 在抓取抬升到安全高度后读取实时六关节状态；
+- 有候选时按实时总关节行程排序，检查 J1–J5/J6 跳变，再调用控制器
+  `/xarm/check_joint_path`；
+- 检查通过才提交 `/xarm/move_joint`，六关节在同一条关节命令中并行运动；
+- 候选、反馈或检查在关节命令发出前失败时，当前步骤自动使用原笛卡尔高位段；
+- 关节命令一旦发出后再失败，立即停止后续动作并保持吸盘，避免持物状态下盲目回退；
+- 所有运动都通过新鲜反馈、控制器错误、姿态/关节容差和超时判断完成。
 
 ## 4. 关键 ROS 接口
 
-默认接口由 `config/app.yaml` 决定：
-
-| 类型 | 名称 | 用途 |
+| 类型 | 默认名称 | 用途 |
 | --- | --- | --- |
-| 图像订阅 | `/camera/color/image_rect_color` | 正式视觉与标定统一输入 |
-| 状态订阅 | `/xarm/xarm_states` | TCP、六关节和连接新鲜度 |
-| 图像发布 | `/letbe/vision/annotated` | 识别和抓点叠加结果 |
-| 状态发布 | `/letbe/planning_status` | 当前规划步骤、J6 选择、错误信息 |
-| 状态发布 | `/letbe/execution_status` | 当前运动段、携带状态、J6 和错误 |
-| 业务服务 | `/letbe/move_once` | 单块抓放请求/结果 |
-| 业务服务 | `/letbe/authorize_execution` | 增强模式整轮预检后的单次执行授权 |
-| xArm 服务 | `/xarm/move_lineb`、`/xarm/move_joint` | 笛卡尔融合轨迹与关节运动 |
-| xArm 服务 | `/xarm/solve_ik`、`solve_fk` | 最终候选的运动学验证 |
-| xArm 服务 | `/xarm/check_motion_path` | 按真实笛卡尔/关节顺序做整轮控制器预检 |
-| xArm 服务 | `/xarm/check_cartesian_path`、`check_joint_path` | 单一原语检查与起点漂移后的局部重查 |
-| xArm 服务 | `/xarm/vacuum_gripper_set` | 吸盘控制 |
+| 图像订阅 | `/camera/color/image_rect_color` | 正式视觉和标定输入 |
+| 机械臂状态 | `/xarm/xarm_states` | TCP、六关节、状态与错误 |
+| 图像发布 | `/letbe/vision/annotated` | 检测、抓点和托盘结果 |
+| 状态发布 | `/letbe/planning_status` | 准备/授权状态 |
+| 状态发布 | `/letbe/execution_status` | 步骤、运动段、持物和转运模式 |
+| 业务服务 | `/letbe/move_once` | 单块抓放 |
+| 业务服务 | `/letbe/authorize_execution` | 高位转运开启时的一次执行授权 |
+| xArm 运动 | `/xarm/move_lineb`、`/xarm/move_joint` | 笛卡尔段与关节转运 |
+| xArm 运动学 | `/xarm/solve_ik`、`/xarm/solve_fk` | 转运端点候选准备 |
+| xArm 路径检查 | `/xarm/check_joint_path` | 从实时关节状态到候选目标的只检查 |
+| 吸盘 | `/xarm/set_controller_dout` | 控制吸盘数字输出 |
 
-实际名称可能由 namespace 和配置改变，排查时以 `rosservice list`、`rostopic list` 和
-运行日志为准。
+接口可由 namespace 或配置改变，现场以 `rosservice list`、`rostopic list` 和日志为准。
 
-## 5. 数据在一轮任务中的流动
+## 5. 一轮数据流
 
-1. 页面启动设备并确认状态；正式启动按钮写入经校验的运行配置。
-2. `planner_node` 到拍照姿态，等待用户确认 annotated 画面。
-3. 视觉输出每个实物块的类型、方向、顶面抓点和像素 yaw，同时识别托盘 140 个网格点。
-4. 标定模型把像素变成机械臂平面坐标；视觉托盘模式把棋盘点先映射到像素，静态模式
-   则直接使用棋盘到机器人变换。两种模式再分别计算抓取/放置 Z。
-5. 策略生成目标序列，assignment 只在同色剩余实物块之间选择，不改策略放置次序。
-6. 全轮 J6 规划通过 IK、分支连续性和硬边界检查选定每一步语义等价角；计划随后冻结。
-7. 连续角或 `joint_ik` 高位转运开启时，页面等待操作者点击“开始执行”；授权后规划器
-   再次复核实时反馈。两个增强功能都关闭时本步自动通过。
-8. `move_service_node` 按冻结计划执行，每段仍检查真实反馈和 J6 硬边界。
-9. 任一步失败即停止后续调度并通过状态 topic 与页面显示原因。
-
-各环节细节分别见[标定](04-calibration.md)、[视觉](05-vision.md)、[策略](06-strategy.md)
-和[运动与 J6](07-motion-and-j6.md)。
+1. 页面启动设备，输入 IP，确认当前标定；
+2. 任务到拍照姿态，视觉窗口确认后生成业务命令；
+3. `dry_run=true` 只输出识别、策略和坐标，不控制机械臂；
+4. 实机且转运关闭：不做 IK 准备、不等待“开始执行”，直接走原笛卡尔流程；
+5. 实机且转运开启：有限端点 IK/FK 准备完成后，页面按钮变为“开始执行”；
+6. 每一步依次执行接近、下降、吸取、抬升、转运、下降、释放、撤离；
+7. 每步转运在实时状态下决定 `joint_ik` 或 `cartesian_fallback`；
+8. 任一已发出运动命令的失败都会停止后续步骤，并在页面显示段名和错误码。
 
 ## 6. 源码导航
 
 | 路径 | 职责 |
 | --- | --- |
-| `src/letbe/src/vision.cpp`、`target.cpp` | 图像预处理、轮廓分类、内码与抓点 |
-| `src/letbe/src/top_face_refiner.cpp` | HSV 顶面候选与质量门槛 |
-| `src/letbe/src/runtime_config.cpp`、`vision_pipeline.cpp` | XY/Z 模型读取与坐标解析 |
-| `src/letbe/src/strategy.cpp` | 必选和进阶放置策略 |
-| `src/letbe/src/vision_pipeline.cpp` | 坐标解析、同色实物块分配与路径代价 |
-| `src/letbe/src/yaw_run_search.cpp`、`adaptive_j6_path.cpp` | 快速语义搜索与最终候选自适应验证 |
-| `src/letbe/src/controller_motion_plan.cpp` | 真实混合运动顺序和关节转运回退 |
-| `src/letbe/src/j6_safety_planner.cpp`、`j6_run_search.cpp` | J6 边界、冻结计划与执行期复核 |
-| `src/letbe/src/planner_node.cpp` | 一轮任务编排与预检 |
-| `src/letbe/src/move_service_node.cpp` | 单块真实运动执行 |
-| `src/letbe/src/calibration_ui_node.cpp` | HTTP 控制面和子进程生命周期 |
-| `src/letbe/web/calibration_ui` | 浏览器前端静态资源 |
+| `src/letbe/src/vision.cpp`、`target.cpp` | 轮廓、颜色、形状和基础抓点 |
+| `src/letbe/src/top_face_refiner.cpp` | 顶面精修与质量门槛 |
+| `src/letbe/src/vision_pipeline.cpp` | 坐标解析、实物分配和命令生成 |
+| `src/letbe/src/strategy.cpp` | 必选/进阶策略 |
+| `src/letbe/src/yaw_candidates.cpp` | 放置语义等价角 |
+| `src/letbe/src/joint_transfer_candidates.cpp` | 有限 IK/FK 候选与实时排序 |
+| `src/letbe/src/motion_sequence.cpp` | 单步运动状态机 |
+| `src/letbe/src/xarm_planning_client.cpp` | IK/FK、关节路径检查和关节运动适配 |
+| `src/letbe/src/planner_node.cpp` | 一轮任务编排 |
+| `src/letbe/src/move_service_node.cpp` | 单块真机执行和回退边界 |
+| `src/letbe/src/calibration_ui_node.cpp` | HTTP 控制面与进程生命周期 |
+| `src/letbe/web/calibration_ui` | 浏览器静态资源 |

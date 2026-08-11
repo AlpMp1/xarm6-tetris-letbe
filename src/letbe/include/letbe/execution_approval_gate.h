@@ -8,8 +8,7 @@
 namespace letbe {
 
 bool ManualExecutionApprovalRequired(
-    bool dry_run, const J6ControlConfig& j6,
-    const TransferMotionConfig& transfer);
+    bool dry_run, const TransferMotionConfig& transfer);
 
 struct ExecutionAuthorizationResult {
   bool accepted = false;
@@ -19,7 +18,7 @@ struct ExecutionAuthorizationResult {
 class ExecutionApprovalGate {
  public:
   void Begin(bool manual_approval_required);
-  void MarkPreflightComplete();
+  void MarkPreparationComplete();
   ExecutionAuthorizationResult TryAuthorize();
   bool ConsumeReady();
 

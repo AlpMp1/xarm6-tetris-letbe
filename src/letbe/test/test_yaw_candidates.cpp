@@ -19,7 +19,7 @@ constexpr double kPi = 3.14159265358979323846;
 AppConfig StableConfig() {
   AppConfig config;
   config.strategy.reference_point_mode = ReferencePointMode::kStable;
-  config.yaw_continuity.place_yaw_equivalence_enabled = true;
+  config.yaw_equivalence.place_yaw_equivalence_enabled = true;
   return config;
 }
 

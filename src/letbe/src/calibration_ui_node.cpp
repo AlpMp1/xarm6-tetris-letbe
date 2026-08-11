@@ -111,10 +111,8 @@ ExecutionStatusView StatusView(const letbe::ExecutionStatus& status) {
   view.segment = status.segment;
   view.carrying = status.carrying;
   view.selected_equivalent_deg = status.selected_equivalent_deg;
-  view.planned_unwind = status.planned_unwind;
-  view.unwind_reason = status.unwind_reason;
   view.transfer_mode = status.transfer_mode.empty()
-                           ? "cartesian"
+                           ? "cartesian_fallback"
                            : status.transfer_mode;
   view.error_code = status.error_code.empty() ? "none" : status.error_code;
   view.message = status.message;
@@ -821,7 +819,6 @@ class CalibrationUiNode {
     RuntimeStatusSnapshot runtime_snapshot;
     runtime_snapshot.connection = connection;
     runtime_snapshot.robot = latest_robot_state_;
-    runtime_snapshot.j6_config = config_.j6_control;
     runtime_snapshot.planning = latest_planning_status_;
     runtime_snapshot.execution = latest_execution_status_;
     std::ostringstream out;
@@ -2506,7 +2503,6 @@ class CalibrationUiNode {
     const ExecutionConfig& e = config_.execution;
     const MoveServiceConfig& m = config_.move_service;
     const PathOptimizationConfig& p = config_.path_optimization;
-    const J6ControlConfig& j = config_.j6_control;
     const TransferMotionConfig& transfer = config_.transfer_motion;
     const StrategyConfig& s = config_.strategy;
 
@@ -2601,30 +2597,14 @@ class CalibrationUiNode {
     if (path == "path_optimization/rotation_weight") return NumJson(p.rotation_weight);
     if (path == "path_optimization/translation_norm_mm") return NumJson(p.translation_norm_mm);
     if (path == "path_optimization/rotation_norm_rad") return NumJson(p.rotation_norm_rad);
-    if (path == "j6_control/safety_enabled") return BoolJson(j.safety_enabled);
-    if (path == "j6_control/auto_unwind_enabled") return BoolJson(j.auto_unwind_enabled);
-    if (path == "j6_control/continuity_enabled") return BoolJson(j.continuity_enabled);
-    if (path == "j6_control/center_deg") return NumJson(j.center_deg);
-    if (path == "j6_control/planning_limit_deg") return NumJson(j.planning_limit_deg);
-    if (path == "j6_control/hard_limit_deg") return NumJson(j.hard_limit_deg);
-    if (path == "j6_control/prediction_margin_deg") return NumJson(j.prediction_margin_deg);
-    if (path == "j6_control/unwind_target_deg") return NumJson(j.unwind_target_deg);
-    if (path == "j6_control/unwind_speed_deg_s") return NumJson(j.unwind_speed_deg_s);
-    if (path == "j6_control/unwind_acc_deg_s2") return NumJson(j.unwind_acc_deg_s2);
-    if (path == "j6_control/unwind_tolerance_deg") return NumJson(j.unwind_tolerance_deg);
-    if (path == "j6_control/unwind_timeout_sec") return NumJson(j.unwind_timeout_sec);
-    if (path == "j6_control/feedback_timeout_sec") return NumJson(j.feedback_timeout_sec);
-    if (path == "j6_control/cartesian_sample_translation_mm") return NumJson(j.cartesian_sample_translation_mm);
-    if (path == "j6_control/cartesian_sample_rotation_deg") return NumJson(j.cartesian_sample_rotation_deg);
     if (path == "transfer_motion/enabled") return BoolJson(transfer.enabled);
-    if (path == "transfer_motion/mode") return Q(transfer.mode);
-    if (path == "transfer_motion/preflight_enabled") return BoolJson(transfer.preflight_enabled);
-    if (path == "transfer_motion/fallback_before_pick") return BoolJson(transfer.fallback_before_pick);
+    if (path == "transfer_motion/preparation_ik_attempts") return std::to_string(transfer.preparation_ik_attempts);
     if (path == "transfer_motion/joint_speed_deg_s") return NumJson(transfer.joint_speed_deg_s);
     if (path == "transfer_motion/joint_acc_deg_s2") return NumJson(transfer.joint_acc_deg_s2);
     if (path == "transfer_motion/joint_tolerance_deg") return NumJson(transfer.joint_tolerance_deg);
     if (path == "transfer_motion/timeout_sec") return NumJson(transfer.timeout_sec);
-    if (path == "transfer_motion/max_joint_jump_deg") return NumJson(transfer.max_joint_jump_deg);
+    if (path == "transfer_motion/max_other_joint_jump_deg") return NumJson(transfer.max_other_joint_jump_deg);
+    if (path == "transfer_motion/max_j6_jump_deg") return NumJson(transfer.max_j6_jump_deg);
     if (path == "required_strategy/mode") return Q(s.required_mode);
     if (path == "required_strategy/precomputed_plan_path") return Q(s.required_precomputed_plan_path);
     if (path == "required_strategy/min_colors_per_row") return std::to_string(s.required_min_colors_per_row);
@@ -2706,30 +2686,14 @@ class CalibrationUiNode {
         {"顶面形状模型", "vision/top_face_refine/coded_shape_ratio_max", "编码块精修长宽比上限", "仅用于 HSV 顶面精修验收；必须为有限数且不小于下限，不改变粗识别比例。", {}},
         {"顶面面积模型", "vision/top_face_refine/line_area_ratio_min", "长条面积比例下限", "必须为有限正数且不大于上限。", {}},
         {"顶面面积模型", "vision/top_face_refine/line_area_ratio_max", "长条面积比例上限", "必须为有限数且不小于下限。", {}},
-        {"J6 安全与连续角", "j6_control/safety_enabled", "J6 安全监控", "正式运行必须开启；实时反馈触及硬限位会停止。", {}},
-        {"J6 安全与连续角", "j6_control/auto_unwind_enabled", "吸取前自动解缠", "只允许在未持物且安全高度执行。", {}},
-        {"J6 安全与连续角", "j6_control/continuity_enabled", "连续角总开关", "控制等价角选择、整轮连续角规划和吸取前自动解缠；关闭后硬限位保护仍开启。", {}},
-        {"J6 安全与连续角", "j6_control/center_deg", "J6 中心角", "规划限位和硬限位均相对此角计算，单位度。", {}},
-        {"J6 安全与连续角", "j6_control/planning_limit_deg", "规划限位", "候选路径必须严格位于该范围内，单位度。", {}},
-        {"J6 安全与连续角", "j6_control/hard_limit_deg", "硬限位", "实时反馈达到该边界立即失败，必须大于规划限位。", {}},
-        {"J6 安全与连续角", "j6_control/prediction_margin_deg", "预测余量", "规划路径距离硬限位至少保留的角度。", {}},
-        {"J6 安全与连续角", "j6_control/unwind_target_deg", "解缠目标角", "吸取前回到的连续 J6 目标。", {}},
-        {"J6 安全与连续角", "j6_control/unwind_speed_deg_s", "解缠速度", "允许 20–120 度/秒；上机按空载阶梯验证。", {}},
-        {"J6 安全与连续角", "j6_control/unwind_acc_deg_s2", "解缠加速度", "单位度/秒²；先保守验证。", {}},
-        {"J6 安全与连续角", "j6_control/unwind_tolerance_deg", "解缠到位容差", "六关节反馈到位判断中的 J6 容差。", {}},
-        {"J6 安全与连续角", "j6_control/unwind_timeout_sec", "解缠超时", "超时后停止状态机，不自动重试。", {}},
-        {"J6 安全与连续角", "j6_control/feedback_timeout_sec", "反馈超时", "状态反馈超过该时长即视为不安全。", {}},
-        {"J6 安全与连续角", "j6_control/cartesian_sample_translation_mm", "笛卡尔预检采样距离", "越小越保守但 IK 预检更慢。", {}},
-        {"J6 安全与连续角", "j6_control/cartesian_sample_rotation_deg", "笛卡尔预检采样角度", "越小越保守但 IK 预检更慢。", {}},
-        {"高位关节转运", "transfer_motion/enabled", "启用高位关节转运", "实验功能；默认关闭，空载验证后再启用。", {}},
-        {"高位关节转运", "transfer_motion/mode", "转运模式", "joint_ik 仅替换抓取抬升到放置上方这一段。", {"cartesian", "joint_ik"}},
-        {"高位关节转运", "transfer_motion/preflight_enabled", "控制器路径预检", "吸取前调用控制器原子 check-only 路径检查。", {}},
-        {"高位关节转运", "transfer_motion/fallback_before_pick", "失败时回退直线", "仅在已验证笛卡尔路径安全时，于吸取前回退。", {}},
-        {"高位关节转运", "transfer_motion/joint_speed_deg_s", "关节转运速度", "六关节并行运动速度，单位度/秒。", {}},
+        {"高位关节转运", "transfer_motion/enabled", "启用高位关节转运", "关闭时 Enter 后直接走原笛卡尔流程；开启时准备完成后需点击开始执行。", {}},
+        {"高位关节转运", "transfer_motion/preparation_ik_attempts", "每步 IK 尝试次数", "范围 1–5；候选为空时该步自动回退笛卡尔。", {}},
+        {"高位关节转运", "transfer_motion/joint_speed_deg_s", "关节转运速度", "六关节并行运动速度，范围大于 0 且不超过 120 度/秒。", {}},
         {"高位关节转运", "transfer_motion/joint_acc_deg_s2", "关节转运加速度", "单位度/秒²；先按空载阶梯验证。", {}},
         {"高位关节转运", "transfer_motion/joint_tolerance_deg", "关节到位容差", "全部六个关节连续稳定到位才算完成。", {}},
         {"高位关节转运", "transfer_motion/timeout_sec", "关节转运超时", "超时后持物停机并保持吸盘开启。", {}},
-        {"高位关节转运", "transfer_motion/max_joint_jump_deg", "IK 分支最大跳变", "J1–J5 相邻预计姿态允许的最大变化。", {}},
+        {"高位关节转运", "transfer_motion/max_other_joint_jump_deg", "J1–J5 最大跳变", "相对抬升后实时状态的单关节最大变化。", {}},
+        {"高位关节转运", "transfer_motion/max_j6_jump_deg", "J6 最大跳变", "范围不超过 180 度；优先选择最接近实时 J6 的等价表示。", {}},
         {"运动执行", "execution/standby_pose", "拍照位姿", "回到拍照位姿按钮使用这一组 x,y,z,roll,pitch,yaw。", {}},
         {"运动执行", "execution/prepare_mvacc", "准备移动加速度", "用于去拍照位姿。", {}},
         {"运动执行", "execution/prepare_mvvelo", "准备移动速度", "用于去拍照位姿。", {}},
@@ -2818,8 +2782,7 @@ class CalibrationUiNode {
     }
     out << "],\"placement_source\":{\"use_visual_tray\":"
         << RunFieldValueJson("execution/use_visual_tray") << "},"
-        << "\"safety_policy\":{\"formal_run_requires_safety\":"
-        << BoolJson(config_.j6_control.formal_run_requires_safety) << "},"
+        << "\"safety_policy\":{\"automatic_cartesian_fallback\":true},"
         << "\"advanced_colors\":["
         << "{\"token\":\"RED\",\"label\":\"红\"},"
         << "{\"token\":\"BROWN\",\"label\":\"棕\"},"
@@ -3240,12 +3203,6 @@ class CalibrationUiNode {
       return JsonError(400, error, "bad_config_patch");
     }
     if (mode != "vision_check" &&
-        validated_config.j6_control.formal_run_requires_safety &&
-        !validated_config.j6_control.safety_enabled) {
-      return JsonError(400, "正式运行必须开启 J6 安全监控",
-                       "j6_safety_required");
-    }
-    if (mode != "vision_check" &&
         !ValidateFormalRunPatches(patches, &error)) {
       return JsonError(400, error, "formal_refinement_required");
     }
@@ -3278,8 +3235,7 @@ class CalibrationUiNode {
       std::lock_guard<std::mutex> lock(mutex_);
       runtime_manual_approval_required_ =
           ManualExecutionApprovalRequired(
-              mode == "vision_check", validated_config.j6_control,
-              validated_config.transfer_motion);
+              mode == "vision_check", validated_config.transfer_motion);
     }
     AddLog("runtime", "info", "started " + mode + ", backup=" +
                               result.backup_path.string());

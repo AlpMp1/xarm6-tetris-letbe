@@ -2,7 +2,7 @@
 
 namespace letbe {
 
-class PreflightAttemptLatch {
+class RunAttemptLatch {
  public:
   bool TryBegin() {
     if (attempted_) {

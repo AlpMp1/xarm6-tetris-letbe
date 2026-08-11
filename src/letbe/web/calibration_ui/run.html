@@ -45,23 +45,20 @@
       </section>
 
       <section class="panel safety-panel" id="j6SafetyPanel">
-        <h2>J6 与转运状态</h2>
+        <h2>高位关节转运状态</h2>
         <div class="safety-grid">
           <span>当前 J6</span><strong id="currentJ6">-</strong>
-          <span>规划 / 硬限位</span><strong id="j6Limits">-</strong>
-          <span>规划余量</span><strong id="j6Margin">-</strong>
-          <span>连续角规划</span><strong id="continuityPlanState">-</strong>
+          <span>准备 / 执行状态</span><strong id="transferPlanState">-</strong>
           <span>当前步骤</span><strong id="motionStep">-</strong>
           <span>运动段</span><strong id="motionSegment">-</strong>
           <span>持物</span><strong id="carryingState">-</strong>
           <span>等价角</span><strong id="equivalentAngle">-</strong>
-          <span>解缠</span><strong id="unwindState">-</strong>
           <span>转运模式</span><strong id="transferMode">-</strong>
           <span>最后错误</span><strong id="motionError">none</strong>
         </div>
         <div class="approval-controls">
           <button id="authorizeExecution" class="primary" disabled>等待任务启动</button>
-          <span id="executionApprovalHint">预检通过后才能授权执行</span>
+          <span id="executionApprovalHint">关闭转运时 Enter 后直接执行；开启时准备完成后可授权</span>
         </div>
       </section>
 

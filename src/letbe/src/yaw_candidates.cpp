@@ -76,7 +76,7 @@ double ShortestYawDelta(double from_rad, double to_rad) {
 }
 
 double EquivalencePeriodDeg(PieceColor color, const AppConfig& config) {
-  const YawContinuityConfig& yaw = config.yaw_continuity;
+  const YawEquivalenceConfig& yaw = config.yaw_equivalence;
   if (!yaw.place_yaw_equivalence_enabled) {
     return 0.0;
   }

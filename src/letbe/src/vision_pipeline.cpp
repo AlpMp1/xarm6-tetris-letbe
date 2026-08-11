@@ -83,29 +83,7 @@ double DistanceMm(const cv::Point2d& a, const cv::Point2d& b) {
   return std::hypot(a.x - b.x, a.y - b.y);
 }
 
-double ComputePickYaw(double previous_yaw,
-                      double selected_place_yaw,
-                      double legacy_pick_yaw,
-                      double previous_to_pick_mm,
-                      double pick_to_place_mm,
-                      const YawContinuityConfig& yaw_config) {
-  if (yaw_config.pick_yaw_mode == "legacy") {
-    return legacy_pick_yaw;
-  }
-  if (yaw_config.pick_yaw_mode == "hold_previous") {
-    return previous_yaw;
-  }
-
-  const double total_distance = previous_to_pick_mm + pick_to_place_mm;
-  if (total_distance < yaw_config.interpolation_min_total_distance_mm) {
-    return previous_yaw;
-  }
-  const double ratio = previous_to_pick_mm / total_distance;
-  const double delta = ShortestYawDelta(previous_yaw, selected_place_yaw);
-  return NormalizeYaw(previous_yaw + delta * ratio);
-}
-
-double InitialYawForContinuity(const AppConfig& config) {
+double InitialYaw(const AppConfig& config) {
   if (config.execution.prepare_arm_before_vision &&
       config.execution.standby_pose.size() >= 6) {
     return NormalizeYaw(config.execution.standby_pose[5]);
@@ -280,21 +258,8 @@ bool BuildCommandForPair(const AppConfig& config,
   const bool place_reference_adjusted =
       preferred_candidate.place_reference_adjusted;
 
-  double selected_place_yaw = legacy_selected_place_yaw;
-  double pick_yaw = legacy_pick_yaw;
-  bool yaw_continuity_selected = false;
-  if (config.yaw_continuity.enabled) {
-    const double previous_to_pick = DistanceMm(previous_xy, pick_mm);
-    const double pick_to_place = DistanceMm(pick_mm, place_mm);
-    const double nominal_place_after_continuity =
-        NormalizeYaw(previous_yaw + relative_place_yaw);
-    pick_yaw =
-        ComputePickYaw(previous_yaw, nominal_place_after_continuity,
-                       legacy_pick_yaw, previous_to_pick, pick_to_place,
-                       config.yaw_continuity);
-    selected_place_yaw = NormalizeYaw(pick_yaw + relative_place_yaw);
-    yaw_continuity_selected = true;
-  }
+  const double selected_place_yaw = legacy_selected_place_yaw;
+  const double pick_yaw = legacy_pick_yaw;
 
   const double translation_mm =
       DistanceMm(previous_xy, pick_mm) + DistanceMm(pick_mm, place_mm);
@@ -326,7 +291,6 @@ bool BuildCommandForPair(const AppConfig& config,
   command->path_score = score;
   command->yaw_candidates = std::move(resolved_candidates);
   command->place_reference_adjusted = place_reference_adjusted;
-  command->yaw_continuity_selected = yaw_continuity_selected;
   return true;
 }
 
@@ -746,7 +710,6 @@ bool VisionPipeline::BuildCommands(const VisionResult& result,
     path_report->enabled = config_.path_optimization.enabled;
     path_report->mode =
         config_.path_optimization.enabled ? config_.path_optimization.mode : "legacy";
-    path_report->beam_width = std::max(1, config_.path_optimization.beam_width);
   }
 
   const auto build_legacy_commands =
@@ -757,7 +720,7 @@ bool VisionPipeline::BuildCommands(const VisionResult& result,
         output->clear();
         output->reserve(result.placements.size());
         cv::Point2d previous_xy = InitialPositionForContinuity(config_);
-        double previous_yaw = InitialYawForContinuity(config_);
+        double previous_yaw = InitialYaw(config_);
         double cumulative_score = 0.0;
         for (size_t step_index = 0; step_index < result.placements.size();
              ++step_index) {
@@ -819,7 +782,7 @@ bool VisionPipeline::BuildCommands(const VisionResult& result,
                          config_.vision.sort_targets_by_position);
     commands->reserve(result.placements.size());
     cv::Point2d previous_xy = InitialPositionForContinuity(config_);
-    double previous_yaw = InitialYawForContinuity(config_);
+    double previous_yaw = InitialYaw(config_);
     double cumulative_score = 0.0;
 
     for (size_t step_index = 0; step_index < result.placements.size();

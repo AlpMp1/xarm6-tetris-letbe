@@ -3,14 +3,22 @@
 #include <array>
 #include <functional>
 #include <string>
+#include <vector>
 
 #include "letbe/motion_result.h"
 
 namespace letbe {
 
 using MovePoseFn = std::function<MotionResult(const Pose6&, bool wait)>;
-using MoveJointFn = std::function<MotionResult(const Joint6&)>;
 using SetSuctionFn = std::function<MotionResult(bool)>;
+
+struct TransferMotionResult {
+  MotionResult motion;
+  std::string mode = "cartesian_fallback";
+};
+
+using MoveTransferFn = std::function<TransferMotionResult(
+    const std::vector<Joint6>& candidates, const Pose6& cartesian_target)>;
 
 enum class SegmentPhase {
   kStarted,
@@ -30,13 +38,12 @@ using ReportSegmentFn = std::function<void(const MotionSegmentEvent&)>;
 struct PreparedPickPlaceStep {
   int step_index = 0;
   std::array<Pose6, 6> poses{};
-  bool use_joint_transfer = false;
-  Joint6 transfer_joints{};
+  std::vector<Joint6> transfer_joint_candidates;
 };
 
 struct MotionCallbacks {
   MovePoseFn move_pose;
-  MoveJointFn move_joint;
+  MoveTransferFn move_transfer;
   SetSuctionFn set_suction;
   ReportSegmentFn report_segment;
 };

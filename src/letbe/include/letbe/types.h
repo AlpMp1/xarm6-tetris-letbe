@@ -240,19 +240,14 @@ struct RobotCommand {
   double place_compensation_yaw_deg = 0.0;
   std::vector<YawPlacementCandidate> yaw_candidates;
   bool place_reference_adjusted = false;
-  bool yaw_continuity_selected = false;
   bool place_compensation_applied = false;
-  bool unwind_performed_before = false;
-  bool use_joint_transfer = false;
-  std::array<double, 6> transfer_joints{};
-  std::string transfer_mode = "cartesian";
+  std::vector<std::array<double, 6>> transfer_joint_candidates;
+  std::string transfer_mode = "cartesian_fallback";
 };
 
 struct PathOptimizationReport {
   bool enabled = false;
   std::string mode = "legacy";
-  int beam_width = 0;
-  int expanded_states = 0;
   double legacy_translation_mm = 0.0;
   double legacy_rotation_rad = 0.0;
   double legacy_score = 0.0;

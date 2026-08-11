@@ -174,7 +174,7 @@ struct VisionConfig {
   int expected_total_targets = 35;
   bool sort_targets_by_position = true;
   bool save_debug_images = true;
-  std::string debug_output_dir = "/home/lhy/xarm_ws/src/letbe/vision_report_images";
+  std::string debug_output_dir = "/tmp/letbe_vision_report_images";
 };
 
 struct StrategyConfig {
@@ -230,9 +230,7 @@ struct StrategyConfig {
   bool advanced_fallback_to_support_first = true;
 };
 
-struct YawContinuityConfig {
-  bool enabled = false;
-  std::string pick_yaw_mode = "hold_previous";
+struct YawEquivalenceConfig {
   bool place_yaw_equivalence_enabled = true;
   double square_equivalence_deg = 90.0;
   double line_equivalence_deg = 180.0;
@@ -241,42 +239,18 @@ struct YawContinuityConfig {
   double green_equivalence_deg = 180.0;
   double blue_equivalence_deg = 180.0;
   double brown_equivalence_deg = 0.0;
-  double interpolation_min_total_distance_mm = 30.0;
   bool log_each_command = true;
-};
-
-// J6 safety is independent from TCP yaw continuity. All values are expressed
-// in degrees at this configuration boundary and converted only where a robot
-// API explicitly requires radians.
-struct J6ControlConfig {
-  bool safety_enabled = true;
-  bool auto_unwind_enabled = true;
-  bool continuity_enabled = true;
-  bool formal_run_requires_safety = true;
-  double center_deg = 0.0;
-  double planning_limit_deg = 150.0;
-  double hard_limit_deg = 180.0;
-  double prediction_margin_deg = 20.0;
-  double unwind_target_deg = 0.0;
-  double unwind_speed_deg_s = 60.0;
-  double unwind_acc_deg_s2 = 180.0;
-  double unwind_tolerance_deg = 3.0;
-  double unwind_timeout_sec = 8.0;
-  double feedback_timeout_sec = 1.0;
-  double cartesian_sample_translation_mm = 20.0;
-  double cartesian_sample_rotation_deg = 5.0;
 };
 
 struct TransferMotionConfig {
   bool enabled = false;
-  std::string mode = "cartesian";
-  bool preflight_enabled = true;
-  bool fallback_before_pick = true;
-  double joint_speed_deg_s = 60.0;
+  int preparation_ik_attempts = 3;
+  double joint_speed_deg_s = 80.0;
   double joint_acc_deg_s2 = 180.0;
   double joint_tolerance_deg = 2.0;
   double timeout_sec = 12.0;
-  double max_joint_jump_deg = 120.0;
+  double max_other_joint_jump_deg = 120.0;
+  double max_j6_jump_deg = 180.0;
 };
 
 struct PathOptimizationConfig {
@@ -286,8 +260,6 @@ struct PathOptimizationConfig {
   double rotation_weight = 0.75;
   double translation_norm_mm = 300.0;
   double rotation_norm_rad = 1.5708;
-  int beam_width = 30;
-  int max_expand_per_state = 80;
   bool log_summary = true;
   bool log_each_step = false;
 };
@@ -334,8 +306,7 @@ struct ExecutionConfig {
   double prepare_mvradii = 20.0;
   std::vector<float> standby_pose = {330.0f, 0.0f, 485.0f, 3.14f, 0.0f, 0.0f};
   bool timing_report_enabled = false;
-  std::string timing_report_output_dir =
-      "/home/lhy/xarm_ws/src/letbe/speed_report/assets";
+  std::string timing_report_output_dir = "/tmp/letbe_speed_report";
   std::string timing_report_label = "run";
   double yellow_pick_x_offset_mm = 0.0;
   double purple_pick_x_offset_mm = 0.0;
@@ -354,19 +325,6 @@ struct StepPlaceCompensation {
 
 double PickXOffsetMmForColor(const ExecutionConfig& config, PieceColor color);
 
-struct MotionPathProfile {
-  double pick_approach_mvradii = 0.0;
-  double pick_descend_mvradii = 0.0;
-  double pick_lift_mvradii = 0.0;
-  double place_approach_mvradii = 0.0;
-  double place_descend_mvradii = 0.0;
-  double place_lift_mvradii = 20.0;
-  bool wait_at_pick_approach = true;
-  bool wait_at_pick_lift = true;
-  bool wait_at_place_approach = true;
-  bool wait_at_place_lift = false;
-};
-
 struct MoveServiceConfig {
   std::string pose_topic = "/xarm/xarm_states";
   std::string move_line_service = "/xarm/move_line";
@@ -384,6 +342,7 @@ struct MoveServiceConfig {
   bool suction_enabled = true;
   double wait_position_tolerance_mm = 1.0;
   double wait_timeout_sec = 20.0;
+  double feedback_timeout_sec = 1.0;
   double up_height_mm = 130.0;
   double approach_height_delta_mm = 20.0;
   double pick_roll_rad = 3.14;
@@ -394,13 +353,6 @@ struct MoveServiceConfig {
   bool place_yaw_pi_guard_enabled = true;
   double place_yaw_pi_guard_threshold_rad = 0.02;
   double place_yaw_pi_guard_replacement_rad = -3.13;
-  std::string motion_profile = "debug";
-  double motion_queue_sleep_sec = 0.2;
-  MotionPathProfile debug_profile{};
-  MotionPathProfile continuous_profile{20.0, 20.0, 20.0, 20.0, 20.0, 20.0,
-                                       false, false, false, false};
-  double pick_reach_warn_radius_mm = 560.0;
-  double pick_reach_hard_limit_radius_mm = 590.0;
   HeightModel2D pick_z_model{
       HeightModelType::kPlane,
       {0.021268, -0.002919, 70.8829, 0.0, 0.0, 0.0}};
@@ -429,8 +381,7 @@ struct AppConfig {
   RobotConfig robot;
   VisionConfig vision;
   StrategyConfig strategy;
-  YawContinuityConfig yaw_continuity;
-  J6ControlConfig j6_control;
+  YawEquivalenceConfig yaw_equivalence;
   TransferMotionConfig transfer_motion;
   PathOptimizationConfig path_optimization;
   CalibrationConfig calibration;

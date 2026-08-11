@@ -14,6 +14,7 @@ using letbe::MotionResult;
 using letbe::Pose6;
 using letbe::PreparedPickPlaceStep;
 using letbe::SegmentPhase;
+using letbe::TransferMotionResult;
 
 MotionResult Success() {
   MotionResult result;
@@ -29,13 +30,19 @@ MotionResult Failure(MotionErrorCode code, int controller_ret = 0) {
   return result;
 }
 
+TransferMotionResult TransferSuccess(
+    const std::string& mode = "cartesian_fallback") {
+  return {Success(), mode};
+}
+
 PreparedPickPlaceStep ExampleStep() {
   PreparedPickPlaceStep step;
   step.step_index = 7;
   for (std::size_t i = 0; i < step.poses.size(); ++i) {
     step.poses[i][0] = static_cast<double>(i);
   }
-  step.transfer_joints = Joint6{1.0, 2.0, 3.0, 4.0, 5.0, 6.0};
+  step.transfer_joint_candidates.push_back(
+      Joint6{1.0, 2.0, 3.0, 4.0, 5.0, 6.0});
   return step;
 }
 
@@ -47,7 +54,9 @@ TEST(MotionSequenceTest, TransportFailureStopsBeforeSuction) {
     ++pose_calls;
     return Failure(MotionErrorCode::kTransport);
   };
-  callbacks.move_joint = [](const Joint6&) { return Success(); };
+  callbacks.move_transfer = [](const std::vector<Joint6>&, const Pose6&) {
+    return TransferSuccess();
+  };
   callbacks.set_suction = [&](bool) {
     ++suction_calls;
     return Success();
@@ -72,7 +81,9 @@ TEST(MotionSequenceTest, ControllerRejectionStopsAtFailedSegment) {
                ? Failure(MotionErrorCode::kControllerRejected, 9)
                : Success();
   };
-  callbacks.move_joint = [](const Joint6&) { return Success(); };
+  callbacks.move_transfer = [](const std::vector<Joint6>&, const Pose6&) {
+    return TransferSuccess();
+  };
   callbacks.set_suction = [&](bool) {
     ++suction_calls;
     return Success();
@@ -95,7 +106,9 @@ TEST(MotionSequenceTest, ArrivalTimeoutStopsBeforeSuction) {
     ++pose_calls;
     return pose_calls == 2 ? Failure(MotionErrorCode::kTimeout) : Success();
   };
-  callbacks.move_joint = [](const Joint6&) { return Success(); };
+  callbacks.move_transfer = [](const std::vector<Joint6>&, const Pose6&) {
+    return TransferSuccess();
+  };
   callbacks.set_suction = [&](bool) {
     ++suction_calls;
     return Success();
@@ -117,7 +130,9 @@ TEST(MotionSequenceTest, FailureWhileCarryingKeepsSuctionOnAndStopsMotion) {
     ++pose_calls;
     return pose_calls == 3 ? Failure(MotionErrorCode::kRobotError) : Success();
   };
-  callbacks.move_joint = [](const Joint6&) { return Success(); };
+  callbacks.move_transfer = [](const std::vector<Joint6>&, const Pose6&) {
+    return TransferSuccess();
+  };
   callbacks.set_suction = [&](bool enabled) {
     suction_values.push_back(enabled);
     return Success();
@@ -133,6 +148,8 @@ TEST(MotionSequenceTest, FailureWhileCarryingKeepsSuctionOnAndStopsMotion) {
 }
 
 TEST(MotionSequenceTest, UsesOnlyTheFourRequiredCartesianWaitBoundaries) {
+  PreparedPickPlaceStep step = ExampleStep();
+  step.transfer_joint_candidates.clear();
   std::vector<std::string> operations;
   MotionCallbacks callbacks;
   callbacks.move_pose = [&](const Pose6& pose, bool wait) {
@@ -140,9 +157,12 @@ TEST(MotionSequenceTest, UsesOnlyTheFourRequiredCartesianWaitBoundaries) {
                          (wait ? ":wait" : ":queue"));
     return Success();
   };
-  callbacks.move_joint = [&](const Joint6&) {
-    operations.push_back("joint");
-    return Success();
+  callbacks.move_transfer = [&](const std::vector<Joint6>& candidates,
+                                const Pose6& pose) {
+    EXPECT_TRUE(candidates.empty());
+    operations.push_back("pose" + std::to_string(static_cast<int>(pose[0])) +
+                         ":queue");
+    return TransferSuccess();
   };
   callbacks.set_suction = [&](bool enabled) {
     operations.push_back(enabled ? "suction:on" : "suction:off");
@@ -150,7 +170,7 @@ TEST(MotionSequenceTest, UsesOnlyTheFourRequiredCartesianWaitBoundaries) {
   };
 
   const MotionResult result =
-      letbe::ExecutePreparedStep(ExampleStep(), callbacks);
+      letbe::ExecutePreparedStep(step, callbacks);
 
   EXPECT_TRUE(result.ok);
   EXPECT_EQ(operations,
@@ -162,7 +182,6 @@ TEST(MotionSequenceTest, UsesOnlyTheFourRequiredCartesianWaitBoundaries) {
 
 TEST(MotionSequenceTest, JointTransferReplacesCartesianTransferApproach) {
   PreparedPickPlaceStep step = ExampleStep();
-  step.use_joint_transfer = true;
   std::vector<std::string> operations;
   MotionCallbacks callbacks;
   callbacks.move_pose = [&](const Pose6& pose, bool wait) {
@@ -170,10 +189,11 @@ TEST(MotionSequenceTest, JointTransferReplacesCartesianTransferApproach) {
                          (wait ? ":wait" : ":queue"));
     return Success();
   };
-  callbacks.move_joint = [&](const Joint6& target) {
+  callbacks.move_transfer = [&](const std::vector<Joint6>& candidates,
+                                const Pose6&) {
     operations.push_back("joint");
-    EXPECT_EQ(target, step.transfer_joints);
-    return Success();
+    EXPECT_EQ(candidates, step.transfer_joint_candidates);
+    return TransferSuccess("joint_ik");
   };
   callbacks.set_suction = [&](bool enabled) {
     operations.push_back(enabled ? "suction:on" : "suction:off");
@@ -192,16 +212,16 @@ TEST(MotionSequenceTest, JointTransferReplacesCartesianTransferApproach) {
 
 TEST(MotionSequenceTest, JointTransferFailureKeepsSuctionAndNeverDescends) {
   PreparedPickPlaceStep step = ExampleStep();
-  step.use_joint_transfer = true;
   std::vector<std::string> operations;
   MotionCallbacks callbacks;
   callbacks.move_pose = [&](const Pose6& pose, bool) {
     operations.push_back("pose" + std::to_string(static_cast<int>(pose[0])));
     return Success();
   };
-  callbacks.move_joint = [&](const Joint6&) {
+  callbacks.move_transfer = [&](const std::vector<Joint6>&, const Pose6&) {
     operations.push_back("joint:failed");
-    return Failure(MotionErrorCode::kControllerRejected, 17);
+    return TransferMotionResult{
+        Failure(MotionErrorCode::kControllerRejected, 17), "joint_ik"};
   };
   callbacks.set_suction = [&](bool enabled) {
     operations.push_back(enabled ? "suction:on" : "suction:off");
@@ -223,7 +243,9 @@ TEST(MotionSequenceTest, ReportsBothSidesOfEverySuccessfulSegment) {
   std::vector<std::string> events;
   MotionCallbacks callbacks;
   callbacks.move_pose = [](const Pose6&, bool) { return Success(); };
-  callbacks.move_joint = [](const Joint6&) { return Success(); };
+  callbacks.move_transfer = [](const std::vector<Joint6>&, const Pose6&) {
+    return TransferSuccess();
+  };
   callbacks.set_suction = [](bool) { return Success(); };
   callbacks.report_segment = [&](const letbe::MotionSegmentEvent& event) {
     const char* phase =

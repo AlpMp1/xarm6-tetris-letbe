@@ -57,8 +57,8 @@ roslaunch letbe vision_only.launch
 
 验证视觉、策略、坐标和命令摘要，不动机械臂。
 
-`speed_angle_static_compare.launch` 只统计同一帧下不同连续角/等价角配置的理论转角；
-`speed_path_time_required.launch` 会真实移动机械臂但关闭吸盘，用于路径计时，仍有碰撞风险。
+`speed_path_time_required.launch` 会真实移动机械臂但关闭吸盘，可对比原笛卡尔流程、
+高位关节转运和不同路径分配权重的耗时，仍有碰撞风险。
 详情见 [`src/letbe/speed_report/README.md`](../src/letbe/speed_report/README.md)。
 
 ## 4. 输出目录

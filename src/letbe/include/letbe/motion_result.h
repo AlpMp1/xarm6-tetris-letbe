@@ -14,7 +14,6 @@ enum class MotionErrorCode {
   kFeedbackStale,
   kRobotError,
   kTimeout,
-  kHardJ6Limit,
   kInvalidTarget,
   kUnsafeState,
 };
@@ -35,8 +34,6 @@ inline const char* ToString(MotionErrorCode code) {
       return "robot_error";
     case MotionErrorCode::kTimeout:
       return "timeout";
-    case MotionErrorCode::kHardJ6Limit:
-      return "hard_j6_limit";
     case MotionErrorCode::kInvalidTarget:
       return "invalid_target";
     case MotionErrorCode::kUnsafeState:

@@ -13,9 +13,7 @@ struct ExecutionStatusView {
   std::string segment;
   bool carrying = false;
   double selected_equivalent_deg = 0.0;
-  bool planned_unwind = false;
-  std::string unwind_reason;
-  std::string transfer_mode = "cartesian";
+  std::string transfer_mode = "cartesian_fallback";
   std::string error_code = "none";
   std::string message;
 };
@@ -23,7 +21,6 @@ struct ExecutionStatusView {
 struct RuntimeStatusSnapshot {
   RobotConnectionSnapshot connection;
   RobotStateSnapshot robot;
-  J6ControlConfig j6_config;
   ExecutionStatusView planning;
   ExecutionStatusView execution;
 };

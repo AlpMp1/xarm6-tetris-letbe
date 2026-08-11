@@ -65,8 +65,8 @@ MotionResult ExecutePreparedStep(const PreparedPickPlaceStep& step,
   if (!callbacks.set_suction) {
     return MissingCallback("set_suction");
   }
-  if (step.use_joint_transfer && !callbacks.move_joint) {
-    return MissingCallback("move_joint");
+  if (!callbacks.move_transfer) {
+    return MissingCallback("move_transfer");
   }
 
   MotionResult result = RunSegment(callbacks, "pick_approach", false, false,
@@ -101,10 +101,9 @@ MotionResult ExecutePreparedStep(const PreparedPickPlaceStep& step,
   }
 
   result = RunSegment(callbacks, "transfer", carrying, carrying, [&] {
-    if (step.use_joint_transfer) {
-      return callbacks.move_joint(step.transfer_joints);
-    }
-    return callbacks.move_pose(step.poses[3], false);
+    return callbacks
+        .move_transfer(step.transfer_joint_candidates, step.poses[3])
+        .motion;
   });
   if (!result.ok) {
     return result;

@@ -15,9 +15,6 @@ TEST(RuntimeStatusJsonTest, EmitsOperatorAnglesInDegreesAndStableKeys) {
   snapshot.connection.feedback_fresh = true;
   snapshot.robot.available = true;
   snapshot.robot.joints[5] = 42.5 * kPi / 180.0;
-  snapshot.j6_config.center_deg = 0.0;
-  snapshot.j6_config.planning_limit_deg = 150.0;
-  snapshot.j6_config.hard_limit_deg = 180.0;
   snapshot.execution.step_index = 12;
   snapshot.execution.segment = "joint_transfer";
   snapshot.execution.selected_equivalent_deg = 180.0;
@@ -27,17 +24,14 @@ TEST(RuntimeStatusJsonTest, EmitsOperatorAnglesInDegreesAndStableKeys) {
   const std::string json = letbe::BuildRuntimeStatusJson(snapshot);
 
   EXPECT_NE(json.find("\"j6_deg\":42.5"), std::string::npos);
-  EXPECT_NE(json.find("\"planning_limit_deg\":150"), std::string::npos);
-  EXPECT_NE(json.find("\"hard_limit_deg\":180"), std::string::npos);
-  EXPECT_NE(json.find("\"margin_to_planning_deg\":107.5"),
-            std::string::npos);
   EXPECT_NE(json.find("\"carrying\":false"), std::string::npos);
   EXPECT_NE(json.find("\"step_index\":12"), std::string::npos);
   EXPECT_NE(json.find("\"segment\":\"joint_transfer\""),
             std::string::npos);
   EXPECT_NE(json.find("\"selected_equivalent_deg\":180"),
             std::string::npos);
-  EXPECT_NE(json.find("\"planned_unwind\":false"), std::string::npos);
+  EXPECT_EQ(json.find("planning_limit_deg"), std::string::npos);
+  EXPECT_EQ(json.find("planned_unwind"), std::string::npos);
   EXPECT_NE(json.find("\"last_error_code\":\"none\""),
             std::string::npos);
 }
