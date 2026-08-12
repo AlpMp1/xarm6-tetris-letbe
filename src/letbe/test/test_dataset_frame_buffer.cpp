@@ -74,20 +74,23 @@ TEST(DatasetFrameBufferTest, EmptyUpdatesDoNotReplaceLastGoodImages) {
   EXPECT_EQ(vision.at<unsigned char>(0, 0), 222);
 }
 
-TEST(DatasetFrameBufferTest, RejectsVisionThatDoesNotMatchCurrentRawFrame) {
+TEST(DatasetFrameBufferTest, KeepsLatestCompletedVisionWhileRawFramesAdvance) {
   DatasetFrameBuffer buffer;
   buffer.UpdateRaw(cv::Mat(1, 1, CV_8UC1, cv::Scalar(11)), 10, 3.0);
-  buffer.UpdateVision(cv::Mat(1, 1, CV_8UC1, cv::Scalar(222)), 9);
+  buffer.UpdateRaw(cv::Mat(1, 1, CV_8UC1, cv::Scalar(12)), 11, 4.0);
+  buffer.UpdateVision(cv::Mat(1, 1, CV_8UC1, cv::Scalar(222)), 10);
 
   cv::Mat vision;
-  EXPECT_FALSE(buffer.CloneVisionPreview(&vision));
-
-  buffer.UpdateVision(cv::Mat(1, 1, CV_8UC1, cv::Scalar(223)), 10);
   ASSERT_TRUE(buffer.CloneVisionPreview(&vision));
-  EXPECT_EQ(vision.at<unsigned char>(0, 0), 223);
+  EXPECT_EQ(vision.at<unsigned char>(0, 0), 222);
 
-  buffer.UpdateRaw(cv::Mat(1, 1, CV_8UC1, cv::Scalar(12)), 11, 4.0);
-  EXPECT_FALSE(buffer.CloneVisionPreview(&vision));
+  buffer.UpdateVision(cv::Mat(1, 1, CV_8UC1, cv::Scalar(99)), 9);
+  ASSERT_TRUE(buffer.CloneVisionPreview(&vision));
+  EXPECT_EQ(vision.at<unsigned char>(0, 0), 222);
+
+  buffer.UpdateVision(cv::Mat(1, 1, CV_8UC1, cv::Scalar(100)), 12);
+  ASSERT_TRUE(buffer.CloneVisionPreview(&vision));
+  EXPECT_EQ(vision.at<unsigned char>(0, 0), 222);
 }
 
 }  // namespace

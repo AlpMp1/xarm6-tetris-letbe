@@ -12,10 +12,6 @@ void DatasetFrameBuffer::UpdateRaw(const cv::Mat& image,
   raw_ = image.clone();
   raw_generation_ = generation;
   raw_received_at_sec_ = received_at_sec;
-  if (vision_generation_ != raw_generation_) {
-    vision_.release();
-    vision_generation_ = 0;
-  }
 }
 
 void DatasetFrameBuffer::UpdateVision(const cv::Mat& annotated,
@@ -24,7 +20,8 @@ void DatasetFrameBuffer::UpdateVision(const cv::Mat& annotated,
     return;
   }
   std::lock_guard<std::mutex> lock(mutex_);
-  if (raw_.empty() || raw_generation != raw_generation_) {
+  if (raw_.empty() || raw_generation > raw_generation_ ||
+      raw_generation <= vision_generation_) {
     return;
   }
   vision_ = annotated.clone();
@@ -63,7 +60,7 @@ bool DatasetFrameBuffer::CloneVisionPreview(cv::Mat* image) const {
     return false;
   }
   std::lock_guard<std::mutex> lock(mutex_);
-  if (vision_.empty() || vision_generation_ != raw_generation_) {
+  if (vision_.empty()) {
     return false;
   }
   *image = vision_.clone();
@@ -71,4 +68,3 @@ bool DatasetFrameBuffer::CloneVisionPreview(cv::Mat* image) const {
 }
 
 }  // namespace letbe
-
