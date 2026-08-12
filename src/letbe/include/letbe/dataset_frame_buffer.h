@@ -33,4 +33,3 @@ class DatasetFrameBuffer {
 };
 
 }  // namespace letbe
-

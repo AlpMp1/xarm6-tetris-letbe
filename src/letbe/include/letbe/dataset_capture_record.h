@@ -40,4 +40,3 @@ std::string BuildManifestCsv(
 std::string Fnv1a64Pixels(const cv::Mat& image);
 
 }  // namespace letbe
-

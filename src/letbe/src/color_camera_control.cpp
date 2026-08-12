@@ -82,4 +82,3 @@ bool ColorCameraController::Refresh(CameraSettingsSnapshot* actual,
 }
 
 }  // namespace letbe
-

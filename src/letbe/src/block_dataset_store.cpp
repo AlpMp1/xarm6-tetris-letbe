@@ -350,4 +350,3 @@ DatasetStoreStatus BlockDatasetStore::status() const {
 }
 
 }  // namespace letbe
-

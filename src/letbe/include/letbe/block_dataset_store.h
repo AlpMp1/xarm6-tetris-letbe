@@ -71,4 +71,3 @@ class BlockDatasetStore {
 };
 
 }  // namespace letbe
-

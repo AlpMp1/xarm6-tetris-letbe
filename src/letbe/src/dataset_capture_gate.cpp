@@ -78,4 +78,3 @@ CaptureReadiness DatasetCaptureGate::Observe(
 }
 
 }  // namespace letbe
-

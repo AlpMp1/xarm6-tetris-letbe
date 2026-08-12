@@ -41,4 +41,3 @@ class DatasetCaptureGate {
 };
 
 }  // namespace letbe
-
