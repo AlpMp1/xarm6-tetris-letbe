@@ -52,6 +52,7 @@ include_directories(
 add_library(letbe_core
   src/arrival_monitor.cpp
   src/block_dataset_store.cpp
+  src/color_camera_control.cpp
   src/dataset_capture_gate.cpp
   src/dataset_capture_record.cpp
   src/dataset_frame_buffer.cpp
@@ -557,6 +558,12 @@ if(CATKIN_ENABLE_TESTING)
       letbe_core
       ${OpenCV_LIBRARIES}
     )
+  endif()
+
+  catkin_add_gtest(test_color_camera_control
+                   test/test_color_camera_control.cpp)
+  if(TARGET test_color_camera_control)
+    target_link_libraries(test_color_camera_control letbe_core)
   endif()
 
   catkin_add_gtest(test_visual_tray_placement test/test_visual_tray_placement.cpp)
