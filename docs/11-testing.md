@@ -38,6 +38,7 @@ catkin_test_results build/test_results
 ```bash
 node --check src/letbe/web/calibration_ui/app.js
 node --check src/letbe/web/calibration_ui/run.js
+node --check src/letbe/web/block_dataset_capture/app.js
 ```
 
 检查 launch 能解析且只列节点、不启动进程：
@@ -49,6 +50,14 @@ roslaunch --nodes letbe calibration_ui.launch
 ```
 
 预期包含 `/calibration_ui_node`。
+
+数据采集入口的安全启动保护和 launch 图：
+
+```bash
+bash src/letbe/test/test_block_dataset_camera_guard.sh \
+  src/letbe/scripts/block_dataset_camera_guard.sh
+roslaunch --nodes letbe block_dataset_capture.launch
+```
 
 ## 4. 离线视觉验证
 

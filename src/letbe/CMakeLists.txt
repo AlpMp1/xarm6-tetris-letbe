@@ -10,6 +10,7 @@ find_package(catkin REQUIRED COMPONENTS
   cv_bridge
   image_transport
   message_generation
+  orbbec_camera
   roscpp
   roslib
   sensor_msgs
@@ -38,7 +39,7 @@ generate_messages(
 catkin_package(
   INCLUDE_DIRS include
   LIBRARIES letbe_core letbe_calibration
-  CATKIN_DEPENDS cv_bridge image_transport message_runtime roscpp roslib sensor_msgs std_msgs std_srvs xarm_msgs
+  CATKIN_DEPENDS cv_bridge image_transport message_runtime orbbec_camera roscpp roslib sensor_msgs std_msgs std_srvs xarm_msgs
 )
 
 include_directories(
@@ -173,6 +174,20 @@ add_dependencies(capture_frame_node
   ${catkin_EXPORTED_TARGETS}
 )
 target_link_libraries(capture_frame_node
+  letbe_core
+  ${catkin_LIBRARIES}
+  ${OpenCV_LIBRARIES}
+)
+
+add_executable(block_dataset_capture_node
+  src/block_dataset_capture_node.cpp
+  src/simple_http_server.cpp
+)
+add_dependencies(block_dataset_capture_node
+  ${${PROJECT_NAME}_EXPORTED_TARGETS}
+  ${catkin_EXPORTED_TARGETS}
+)
+target_link_libraries(block_dataset_capture_node
   letbe_core
   ${catkin_LIBRARIES}
   ${OpenCV_LIBRARIES}
@@ -316,6 +331,10 @@ if(CATKIN_ENABLE_TESTING)
              COMMAND ${NODE_EXECUTABLE}
                      ${CMAKE_CURRENT_SOURCE_DIR}/test/test_run_ui_logic.js)
   endif()
+
+  add_test(NAME test_block_dataset_camera_guard
+           COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/test/test_block_dataset_camera_guard.sh
+                   ${CMAKE_CURRENT_SOURCE_DIR}/scripts/block_dataset_camera_guard.sh)
 
   catkin_add_gtest(test_public_repository_contract
                    test/test_public_repository_contract.cpp)
@@ -621,7 +640,7 @@ if(CATKIN_ENABLE_TESTING)
   )
 endif()
 
-install(TARGETS letbe_core letbe_calibration planner_node move_service_node vision_debug_node vision_report_capture_node vision_top_face_replay_node capture_frame_node circle_center_mvp_node tray_grid_mvp_node camera_to_arm_test_node tray_to_arm_test_node vision_pick_verify_node calibration_ui_node bd_csv_inspect bd_pixel_picker bd_square_center_extract bd_xarm_get_pose_ros bd_planar_fit bd_height_fit
+install(TARGETS letbe_core letbe_calibration planner_node move_service_node vision_debug_node vision_report_capture_node vision_top_face_replay_node capture_frame_node block_dataset_capture_node circle_center_mvp_node tray_grid_mvp_node camera_to_arm_test_node tray_to_arm_test_node vision_pick_verify_node calibration_ui_node bd_csv_inspect bd_pixel_picker bd_square_center_extract bd_xarm_get_pose_ros bd_planar_fit bd_height_fit
   ARCHIVE DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}
   LIBRARY DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}
   RUNTIME DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION}
@@ -637,4 +656,8 @@ install(DIRECTORY launch config data bd vision_report speed_report web
 
 install(FILES srv/Move_once.srv
   DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION}/srv
+)
+
+install(PROGRAMS scripts/block_dataset_camera_guard.sh
+  DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION}
 )

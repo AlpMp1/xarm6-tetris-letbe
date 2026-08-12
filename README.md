@@ -43,6 +43,15 @@ roslaunch letbe calibration_ui.launch
 
 详见[操作流程](docs/08-operation.md)和[安全说明](docs/09-safety.md)。
 
+只采集后续分割训练用的方块顶面图片时，不启动上述控制前端，使用独立入口：
+
+```bash
+roslaunch letbe block_dataset_capture.launch
+```
+
+浏览器打开 <http://127.0.0.1:8090>。它只保存正式去畸变原图，识别叠加仅供观察；完整
+说明见[方块顶面数据采集](docs/12-dataset-capture.md)。
+
 ## 系统组成
 
 ```text
@@ -73,6 +82,7 @@ calibration_ui_node
 | [09 安全](docs/09-safety.md) | 软件保护边界与实机验收清单 |
 | [10 故障排查](docs/10-troubleshooting.md) | Enter 后不动、转运回退、视觉与连接问题 |
 | [11 测试](docs/11-testing.md) | 自动测试、离线验证和实机分级验收 |
+| [12 数据采集](docs/12-dataset-capture.md) | 独立相机采集页、参数调节、单图保存和目录结构 |
 | [开发工具](docs/development-tools.md) | 标定、回放、报告与诊断程序 |
 
 ## 仓库内容与可复现性

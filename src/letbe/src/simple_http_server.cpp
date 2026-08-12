@@ -26,6 +26,8 @@ std::string ReasonPhrase(int status) {
       return "Not Found";
     case 405:
       return "Method Not Allowed";
+    case 409:
+      return "Conflict";
     case 500:
       return "Internal Server Error";
     default:

@@ -1,0 +1,25 @@
+<launch>
+  <arg name="serial_number" default=""/>
+  <arg name="color_exposure" default="25"/>
+  <arg name="color_gain" default="15"/>
+
+  <include file="$(find orbbec_camera)/launch/gemini_330_series.launch">
+    <arg name="camera_name" value="camera"/>
+    <arg name="serial_number" value="$(arg serial_number)"/>
+    <arg name="color_width" value="1280"/>
+    <arg name="color_height" value="720"/>
+    <arg name="color_fps" value="30"/>
+    <arg name="enable_color" value="true"/>
+    <arg name="enable_color_auto_exposure" value="false"/>
+    <arg name="color_exposure" value="$(arg color_exposure)"/>
+    <arg name="color_gain" value="$(arg color_gain)"/>
+    <arg name="enable_color_auto_white_balance" value="true"/>
+    <arg name="color_powerline_freq" value="50hz"/>
+    <arg name="enable_depth" value="false"/>
+    <arg name="enable_point_cloud" value="false"/>
+    <arg name="enable_colored_point_cloud" value="false"/>
+  </include>
+
+  <node pkg="image_proc" type="image_proc" name="image_proc"
+        ns="/camera/color" output="screen"/>
+</launch>

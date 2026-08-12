@@ -11,6 +11,7 @@
 
   <depend>cv_bridge</depend>
   <depend>image_transport</depend>
+  <depend>orbbec_camera</depend>
   <depend>roscpp</depend>
   <depend>roslib</depend>
   <depend>sensor_msgs</depend>
@@ -20,6 +21,7 @@
 
   <build_depend>message_generation</build_depend>
   <exec_depend>message_runtime</exec_depend>
+  <exec_depend>image_proc</exec_depend>
 
   <export/>
 </package>

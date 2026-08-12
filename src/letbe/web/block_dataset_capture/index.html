@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>方块顶面数据采集</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header>
+    <div>
+      <p class="eyebrow">独立工具 · 仅相机</p>
+      <h1>方块顶面数据采集</h1>
+      <p>实时调整环境与相机参数，满意时保存一张正式去畸变原图。</p>
+    </div>
+    <div id="connection" class="pill waiting">正在连接</div>
+  </header>
+
+  <main>
+    <section class="viewer panel">
+      <div class="section-head">
+        <div>
+          <h2>实时预览</h2>
+          <p id="sourceTopic">/camera/color/image_rect_color</p>
+        </div>
+        <div class="segmented" id="previewModes">
+          <button data-mode="raw" class="active">干净原图</button>
+          <button data-mode="vision">识别效果</button>
+          <button data-mode="side_by_side">左右对照</button>
+        </div>
+      </div>
+      <div id="previewGrid" class="preview-grid one">
+        <figure><img id="rawPreview" alt="去畸变原图"><figcaption>正式保存源</figcaption></figure>
+        <figure id="visionFigure" hidden><img id="visionPreview" alt="识别效果"><figcaption>仅供观察，不保存</figcaption></figure>
+      </div>
+    </section>
+
+    <aside class="controls">
+      <section class="panel status-panel">
+        <div class="section-head"><h2>采集状态</h2><strong id="savedCount">0 张</strong></div>
+        <div id="readiness" class="readiness waiting">等待相机图像</div>
+        <dl>
+          <div><dt>新帧</dt><dd id="newFrames">0</dd></div>
+          <div><dt>稳定时间</dt><dd id="settleTime">0.00 s</dd></div>
+          <div><dt>剩余空间</dt><dd id="freeSpace">—</dd></div>
+        </dl>
+      </section>
+
+      <section class="panel">
+        <div class="section-head"><h2>相机参数</h2><span id="cameraVerified">未回读</span></div>
+        <label class="switch-row"><span>自动曝光</span><input id="autoExposure" type="checkbox"></label>
+        <label>曝光 <input id="exposure" type="number" min="1" step="1" value="25"></label>
+        <label>增益 <input id="gain" type="number" min="0" step="1" value="15"></label>
+        <label class="switch-row"><span>自动白平衡</span><input id="autoWhiteBalance" type="checkbox" checked></label>
+        <label>白平衡 <input id="whiteBalance" type="number" min="1000" step="50" value="4600"></label>
+        <button id="applyCamera" class="secondary wide">应用并回读实际值</button>
+      </section>
+
+      <section class="panel save-panel">
+        <label>备注（可空）<textarea id="note" rows="2" placeholder="例如：偏暗、侧光、旧算法漏检"></textarea></label>
+        <button id="saveImage" class="primary wide" disabled>保存当前干净原图</button>
+        <div id="feedback" class="feedback" aria-live="polite"></div>
+      </section>
+
+      <section class="panel">
+        <label>保存目录 <input id="outputRoot" type="text" value="~/letbe_datasets/block_top"></label>
+        <button id="applyRoot" class="secondary wide">切换目录并扫描</button>
+      </section>
+    </aside>
+
+    <section class="recent panel">
+      <div class="section-head"><h2>最近保存</h2><button id="refreshRecent" class="ghost">刷新</button></div>
+      <div id="recentGrid" class="recent-grid"><p class="muted">还没有保存图片</p></div>
+    </section>
+  </main>
+  <script src="/app.js"></script>
+</body>
+</html>
