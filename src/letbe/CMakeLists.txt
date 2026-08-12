@@ -52,6 +52,7 @@ include_directories(
 add_library(letbe_core
   src/arrival_monitor.cpp
   src/dataset_capture_gate.cpp
+  src/dataset_capture_record.cpp
   src/dataset_frame_buffer.cpp
   src/execution_approval_gate.cpp
   src/execution_route.cpp
@@ -534,6 +535,15 @@ if(CATKIN_ENABLE_TESTING)
                    test/test_dataset_frame_buffer.cpp)
   if(TARGET test_dataset_frame_buffer)
     target_link_libraries(test_dataset_frame_buffer
+      letbe_core
+      ${OpenCV_LIBRARIES}
+    )
+  endif()
+
+  catkin_add_gtest(test_dataset_capture_record
+                   test/test_dataset_capture_record.cpp)
+  if(TARGET test_dataset_capture_record)
+    target_link_libraries(test_dataset_capture_record
       letbe_core
       ${OpenCV_LIBRARIES}
     )
