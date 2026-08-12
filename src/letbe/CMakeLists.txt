@@ -51,6 +51,8 @@ include_directories(
 # can stay thin and mostly act as glue / orchestration layers.
 add_library(letbe_core
   src/arrival_monitor.cpp
+  src/dataset_capture_gate.cpp
+  src/dataset_frame_buffer.cpp
   src/execution_approval_gate.cpp
   src/execution_route.cpp
   src/joint_transfer_candidates.cpp
@@ -517,6 +519,21 @@ if(CATKIN_ENABLE_TESTING)
   catkin_add_gtest(test_vision_execution_gate test/test_vision_execution_gate.cpp)
   if(TARGET test_vision_execution_gate)
     target_link_libraries(test_vision_execution_gate
+      letbe_core
+      ${OpenCV_LIBRARIES}
+    )
+  endif()
+
+  catkin_add_gtest(test_dataset_capture_gate
+                   test/test_dataset_capture_gate.cpp)
+  if(TARGET test_dataset_capture_gate)
+    target_link_libraries(test_dataset_capture_gate letbe_core)
+  endif()
+
+  catkin_add_gtest(test_dataset_frame_buffer
+                   test/test_dataset_frame_buffer.cpp)
+  if(TARGET test_dataset_frame_buffer)
+    target_link_libraries(test_dataset_frame_buffer
       letbe_core
       ${OpenCV_LIBRARIES}
     )
