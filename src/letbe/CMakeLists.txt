@@ -55,6 +55,7 @@ add_library(letbe_core
   src/execution_route.cpp
   src/joint_transfer_candidates.cpp
   src/motion_sequence.cpp
+  src/pipeline_start_gate.cpp
   src/pick_place_waypoints.cpp
   src/robot_connection.cpp
   src/runtime_config.cpp
@@ -419,6 +420,11 @@ if(CATKIN_ENABLE_TESTING)
   catkin_add_gtest(test_motion_sequence test/test_motion_sequence.cpp)
   if(TARGET test_motion_sequence)
     target_link_libraries(test_motion_sequence letbe_core)
+  endif()
+
+  catkin_add_gtest(test_pipeline_start_gate test/test_pipeline_start_gate.cpp)
+  if(TARGET test_pipeline_start_gate)
+    target_link_libraries(test_pipeline_start_gate letbe_core)
   endif()
 
   catkin_add_gtest(test_joint_transfer_candidates

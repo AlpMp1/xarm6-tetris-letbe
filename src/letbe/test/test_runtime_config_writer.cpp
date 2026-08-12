@@ -136,6 +136,7 @@ execution:
 move_service:
   up_height_mm: 130.0
   feedback_timeout_sec: 1.0
+  pipelined_execution_enabled: true
   suction_enabled: true
   pick_z_model:
     type: "quadratic"
@@ -482,6 +483,7 @@ TEST(RuntimeConfigWriterTest, WritesEveryTransferAndConnectionPath) {
       {"robot/connect_timeout_sec", DoubleValue(16.0)},
       {"robot/state_freshness_sec", DoubleValue(1.5)},
       {"move_service/feedback_timeout_sec", DoubleValue(0.8)},
+      {"move_service/pipelined_execution_enabled", BoolValue(false)},
       {"transfer_motion/enabled", BoolValue(true)},
       {"transfer_motion/preparation_ik_attempts", IntValue(4)},
       {"transfer_motion/joint_speed_deg_s", DoubleValue(80.0)},
@@ -500,6 +502,8 @@ TEST(RuntimeConfigWriterTest, WritesEveryTransferAndConnectionPath) {
   const std::string text = Slurp(config);
   EXPECT_NE(text.find("  connect_timeout_sec: 16"), std::string::npos);
   EXPECT_NE(text.find("  feedback_timeout_sec: 0.8"), std::string::npos);
+  EXPECT_NE(text.find("  pipelined_execution_enabled: false"),
+            std::string::npos);
   EXPECT_NE(text.find("  preparation_ik_attempts: 4"), std::string::npos);
   EXPECT_DOUBLE_EQ(ParseScalarAfter(text, "  blend_radius_mm: "), 12.0);
   EXPECT_DOUBLE_EQ(

@@ -420,6 +420,33 @@ TEST(XarmPlanningClientTest,
   EXPECT_EQ((std::vector<float>{25.0F, 0.0F}), radii);
 }
 
+TEST(XarmPlanningClientTest,
+     RejectedCartesianApproachStopsWhenPriorMotionIsQueued) {
+  auto calls = BaseCalls();
+  calls.move_line_blended = [](xarm_msgs::Move* service) {
+    service->response.ret = 31;
+    service->response.message = "approach rejected";
+    return true;
+  };
+  int stop_calls = 0;
+  calls.stop_motion = [&stop_calls] {
+    ++stop_calls;
+    return true;
+  };
+  const letbe::XarmPlanningClient client(calls,
+                                         letbe::XarmPlanningOptions{});
+  letbe::BlendedMotionParameters parameters;
+  parameters.prior_motion_queued = true;
+
+  const letbe::MotionResult result = client.MoveCartesianToCartesianBlend(
+      letbe::Pose6{}, letbe::Pose6{}, parameters);
+
+  EXPECT_FALSE(result.ok);
+  EXPECT_EQ(31, result.controller_ret);
+  EXPECT_EQ(1, stop_calls);
+  EXPECT_NE(result.message.find("stop state accepted"), std::string::npos);
+}
+
 TEST(XarmPlanningClientTest, FinalContactMustBeIdleBeforeBlendCompletes) {
   auto calls = BaseCalls();
   calls.move_joint_blended = [](xarm_msgs::Move* service) {

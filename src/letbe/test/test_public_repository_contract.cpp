@@ -1,5 +1,6 @@
 #include <fstream>
 #include <iterator>
+#include <stdexcept>
 #include <string>
 
 #include <gtest/gtest.h>
@@ -23,6 +24,15 @@ std::size_t Count(const std::string& text, const std::string& needle) {
   return count;
 }
 
+double ParseNumericScalar(const std::string& text, const std::string& key) {
+  const std::size_t key_position = text.find(key);
+  if (key_position == std::string::npos) {
+    throw std::runtime_error("missing numeric config key: " + key);
+  }
+  const std::size_t value_position = key_position + key.size();
+  return std::stod(text.substr(value_position));
+}
+
 TEST(PublicRepositoryContract, DeclaresMitLicenseAndPublicMaintainer) {
   const std::string license = ReadFile(LETBE_LICENSE_PATH);
   const std::string package = ReadFile(LETBE_PACKAGE_XML_PATH);
@@ -42,9 +52,11 @@ TEST(PublicRepositoryContract, ShipsWithSafeRuntimeDefaults) {
   EXPECT_NE(config.find("transfer_motion:\n  enabled: false"),
             std::string::npos);
   EXPECT_NE(config.find("preparation_ik_attempts: 3"), std::string::npos);
-  EXPECT_NE(config.find("joint_speed_deg_s: 80.0"), std::string::npos);
-  EXPECT_NE(config.find("blend_radius_mm: 10.0"), std::string::npos);
-  EXPECT_NE(config.find("max_j6_jump_deg: 180.0"), std::string::npos);
+  EXPECT_DOUBLE_EQ(ParseNumericScalar(config, "joint_speed_deg_s:"), 80.0);
+  EXPECT_DOUBLE_EQ(ParseNumericScalar(config, "blend_radius_mm:"), 10.0);
+  EXPECT_DOUBLE_EQ(ParseNumericScalar(config, "max_j6_jump_deg:"), 180.0);
+  EXPECT_NE(config.find("pipelined_execution_enabled: true"),
+            std::string::npos);
   EXPECT_EQ(Count(config, "stable_green_enabled:"), 1U);
 }
 

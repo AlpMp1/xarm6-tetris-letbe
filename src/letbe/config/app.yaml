@@ -282,12 +282,12 @@ yaw_equivalence:
 transfer_motion:
   enabled: false
   preparation_ik_attempts: 3
-  joint_speed_deg_s: 80.0
-  joint_acc_deg_s2: 180.0
-  blend_radius_mm: 10.0
-  timeout_sec: 12.0
-  max_other_joint_jump_deg: 120.0
-  max_j6_jump_deg: 180.0
+  joint_speed_deg_s: 8.0e+01
+  joint_acc_deg_s2: 1.8e+02
+  blend_radius_mm: 1.0e+01
+  timeout_sec: 12
+  max_other_joint_jump_deg: 1.2e+02
+  max_j6_jump_deg: 1.8e+02
 
 path_optimization:
   # 执行路径优化只改变“先抓哪个、先放哪个”，不改变最终拼图策略、抓点、放点和标定。
@@ -302,8 +302,8 @@ path_optimization:
   # 总分 = translation_weight * (平移mm / translation_norm_mm)
   #      + rotation_weight * (转角rad / rotation_norm_rad)
   # 如果你确认大角度姿态拖慢明显，就提高 rotation_weight。
-  translation_weight: 0.2
-  rotation_weight: 0.8
+  translation_weight: 0.1
+  rotation_weight: 0.9
   translation_norm_mm: 3.0e+02
   rotation_norm_rad: 1.5708
 
@@ -519,10 +519,14 @@ move_service:
   wait_timeout_sec: 20.0
   feedback_timeout_sec: 1.0
 
+  # true：安全高位段连续排队，只在抓取/放置接触点和最后一步抬升等待；
+  # false：每次抓取抬升和放置抬升都等待到位，便于严格低速排障。
+  pipelined_execution_enabled: true
+
   # --------------------------------------------------------------------------
   # 抓放姿态和路径参数
   # --------------------------------------------------------------------------
-  up_height_mm: 1.3e+02
+  up_height_mm: 1.2e+02
   approach_height_delta_mm: 2.0e+01
   pick_roll_rad: 3.14
   pick_pitch_rad: 0.0
@@ -530,10 +534,7 @@ move_service:
   place_roll_rad: 3.14
   place_pitch_rad: 0.0
 
-  # 执行器只在安全的小组内排队，并检查每次服务响应：
-  # - pick_approach 排队，pick_contact 必须到位；
-  # - pick_lift 必须到安全高度；转运与放置下降融合排队，最终接触点必须停稳；
-  # - place_lift 最后必须到位。任一步失败立即终止，绝不无限等待。
+  # 执行器检查每次服务响应；快速流水只对安全高位段排队，接触点仍精确停稳。
   # 取放 Z 模型。
   #
   # 强烈建议单独标定 Z。很多“XY 看起来准，但吸不到/放不稳”的问题，本质是 Z 没标好。
@@ -570,10 +571,10 @@ move_service:
 
   # 吸附和释放的等待时间。
   # 如果现场出现“刚吸上就滑”“放下去还没脱离就带着走”，这组参数通常要调。
-  suction_on_delay_sec: 0.2
-  suction_settle_sec: 0.2
-  suction_off_delay_sec: 0.2
-  release_settle_sec: 0.2
+  suction_on_delay_sec: 0.1
+  suction_settle_sec: 0.1
+  suction_off_delay_sec: 0.1
+  release_settle_sec: 0.1
 
   # move_service_node 启动时是否先回 home。
   # 默认 false，因为当前流程由 planner_node 先移动到 standby_pose，不再走 go_home。
@@ -584,7 +585,7 @@ move_service:
 
   # move_service_node 内部用于普通轨迹调用的速度参数。
   # 默认回到原参考工程的 200 / 500；确认稳定后再逐步提高。
-  move_mvacc: 1.1e+03
-  move_mvvelo: 3.8e+02
+  move_mvacc: 1.28e+03
+  move_mvvelo: 4.0e+02
   move_mvtime: 0
   move_mvradii: 25

@@ -1605,6 +1605,9 @@ bool LoadConfig(ros::NodeHandle& private_nh, AppConfig* config, std::string* err
   private_nh.param("move_service/feedback_timeout_sec",
                    config->move_service.feedback_timeout_sec,
                    config->move_service.feedback_timeout_sec);
+  private_nh.param("move_service/pipelined_execution_enabled",
+                   config->move_service.pipelined_execution_enabled,
+                   config->move_service.pipelined_execution_enabled);
   private_nh.param("move_service/up_height_mm",
                    config->move_service.up_height_mm,
                    config->move_service.up_height_mm);

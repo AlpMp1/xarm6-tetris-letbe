@@ -343,6 +343,7 @@ struct MoveServiceConfig {
   double wait_position_tolerance_mm = 1.0;
   double wait_timeout_sec = 20.0;
   double feedback_timeout_sec = 1.0;
+  bool pipelined_execution_enabled = true;
   double up_height_mm = 130.0;
   double approach_height_delta_mm = 20.0;
   double pick_roll_rad = 3.14;

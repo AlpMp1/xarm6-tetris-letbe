@@ -218,6 +218,83 @@ TEST(MotionSequenceTest, JointTransferReplacesCartesianTransferApproach) {
                                       "suction:off", "pose5:wait"}));
 }
 
+TEST(MotionSequenceTest, PipelinedCartesianQueuesBothHighSegments) {
+  PreparedPickPlaceStep step = ExampleStep();
+  step.transfer_joint_candidates.clear();
+  step.wait_for_pick_lift = false;
+  step.wait_for_place_lift = false;
+  std::vector<std::string> operations;
+  MotionCallbacks callbacks;
+  callbacks.move_pose = [&](const Pose6& pose, bool wait) {
+    operations.push_back("pose" + std::to_string(static_cast<int>(pose[0])) +
+                         (wait ? ":wait" : ":queue"));
+    return Success();
+  };
+  callbacks.move_transfer_to_contact =
+      [&](const std::vector<Joint6>&, const Pose6&, const Pose6&) {
+        operations.push_back("transfer");
+        return TransferSuccess();
+      };
+  callbacks.set_suction = [&](bool enabled) {
+    operations.push_back(enabled ? "suction:on" : "suction:off");
+    return Success();
+  };
+
+  ASSERT_TRUE(letbe::ExecutePreparedStep(step, callbacks).ok);
+  EXPECT_EQ(operations,
+            std::vector<std::string>({"pose0:queue", "pose1:wait",
+                                      "suction:on", "pose2:queue",
+                                      "transfer", "suction:off",
+                                      "pose5:queue"}));
+}
+
+TEST(MotionSequenceTest, JointCandidateStillWaitsForPickLift) {
+  PreparedPickPlaceStep step = ExampleStep();
+  step.wait_for_pick_lift = true;
+  step.wait_for_place_lift = false;
+  std::vector<std::string> high_segment_calls;
+  MotionCallbacks callbacks;
+  callbacks.move_pose = [&](const Pose6& pose, bool wait) {
+    if (pose[0] == 2.0 || pose[0] == 5.0) {
+      high_segment_calls.push_back(
+          "pose" + std::to_string(static_cast<int>(pose[0])) +
+          (wait ? ":wait" : ":queue"));
+    }
+    return Success();
+  };
+  callbacks.move_transfer_to_contact =
+      [](const std::vector<Joint6>&, const Pose6&, const Pose6&) {
+        return TransferSuccess("joint_blended");
+      };
+  callbacks.set_suction = [](bool) { return Success(); };
+
+  ASSERT_TRUE(letbe::ExecutePreparedStep(step, callbacks).ok);
+  EXPECT_EQ(high_segment_calls,
+            std::vector<std::string>({"pose2:wait", "pose5:queue"}));
+}
+
+TEST(MotionSequenceTest, FinalStepAlwaysWaitsForPlaceLift) {
+  PreparedPickPlaceStep step = ExampleStep();
+  step.wait_for_pick_lift = false;
+  step.wait_for_place_lift = true;
+  bool place_lift_wait = false;
+  MotionCallbacks callbacks;
+  callbacks.move_pose = [&](const Pose6& pose, bool wait) {
+    if (pose[0] == 5.0) {
+      place_lift_wait = wait;
+    }
+    return Success();
+  };
+  callbacks.move_transfer_to_contact =
+      [](const std::vector<Joint6>&, const Pose6&, const Pose6&) {
+        return TransferSuccess();
+      };
+  callbacks.set_suction = [](bool) { return Success(); };
+
+  ASSERT_TRUE(letbe::ExecutePreparedStep(step, callbacks).ok);
+  EXPECT_TRUE(place_lift_wait);
+}
+
 TEST(MotionSequenceTest, JointTransferFailureKeepsSuctionAndNeverDescends) {
   PreparedPickPlaceStep step = ExampleStep();
   std::vector<std::string> operations;

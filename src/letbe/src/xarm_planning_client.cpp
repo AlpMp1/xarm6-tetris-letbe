@@ -307,9 +307,13 @@ MotionResult XarmPlanningClient::MoveCartesianToCartesianBlend(
         calls_.read_state()));
   }
   if (approach_service.response.ret != 0) {
-    return Failure(MotionErrorCode::kControllerRejected,
-                   approach_service.response.message,
-                   approach_service.response.ret, calls_.read_state());
+    MotionResult rejected = Failure(MotionErrorCode::kControllerRejected,
+                                    approach_service.response.message,
+                                    approach_service.response.ret,
+                                    calls_.read_state());
+    return parameters.prior_motion_queued
+               ? StopAfterSubmittedFailure(std::move(rejected))
+               : rejected;
   }
 
   xarm_msgs::Move contact_service =

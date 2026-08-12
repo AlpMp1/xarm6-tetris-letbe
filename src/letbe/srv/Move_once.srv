@@ -5,6 +5,7 @@ float32 y2
 float32 angle
 float32 pick_angle
 int32 step_index
+bool continue_pipeline
 float32[] transfer_joint_candidates
 float32 selected_equivalent_deg
 ---

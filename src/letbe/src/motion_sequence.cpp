@@ -94,7 +94,7 @@ MotionResult ExecutePreparedStep(const PreparedPickPlaceStep& step,
   const bool carrying = true;
 
   result = RunSegment(callbacks, "pick_lift", carrying, carrying, [&] {
-    return callbacks.move_pose(step.poses[2], true);
+    return callbacks.move_pose(step.poses[2], step.wait_for_pick_lift);
   });
   if (!result.ok) {
     return result;
@@ -119,7 +119,7 @@ MotionResult ExecutePreparedStep(const PreparedPickPlaceStep& step,
   }
 
   result = RunSegment(callbacks, "place_lift", false, false, [&] {
-    return callbacks.move_pose(step.poses[5], true);
+    return callbacks.move_pose(step.poses[5], step.wait_for_place_lift);
   });
   if (!result.ok) {
     return result;

@@ -62,12 +62,12 @@
 - Modify: `src/letbe/config/app.yaml`
 
 **Interfaces:**
-- Consumes: `final_step`、流水总开关、`PipelineStartGate`。
+- Consumes: `continue_pipeline`、流水总开关、`PipelineStartGate`。
 - Produces: 末步真实完成语义及下一步安全追加能力。
 
 - [ ] 先扩展现有配置测试，要求 `move_service/pipelined_execution_enabled` 默认与 YAML 加载一致，并运行确认失败。
 - [ ] 添加配置字段和 ROS 参数加载。
-- [ ] planner 遍历时按序列位置设置 `final_step`。
+- [ ] planner 遍历时只对非末步设置 `continue_pipeline=true`。
 - [ ] move service 根据总开关、候选是否为空、末步生成两个等待策略。
 - [ ] 成功排队非末步放置抬升后授权一次安全尾段；下一请求通过 gate 校验。
 - [ ] 跟踪当前请求是否已有命令被接受，后续传输未知或拒绝时调用 `set_state=4`。

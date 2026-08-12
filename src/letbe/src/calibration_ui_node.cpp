@@ -2585,6 +2585,7 @@ class CalibrationUiNode {
     if (path == "move_service/place_release_above_enabled") return BoolJson(m.place_release_above_enabled);
     if (path == "move_service/place_release_above_delta_mm") return NumJson(m.place_release_above_delta_mm);
     if (path == "move_service/place_release_above_dwell_sec") return NumJson(m.place_release_above_dwell_sec);
+    if (path == "move_service/pipelined_execution_enabled") return BoolJson(m.pipelined_execution_enabled);
     if (path == "move_service/pick_z_model/coefficients[last]") {
       return NumJson(m.pick_z_model.coefficients[HeightCoefficientCount(m.pick_z_model) - 1]);
     }
@@ -2705,6 +2706,7 @@ class CalibrationUiNode {
         {"运动执行", "move_service/move_mvvelo", "正式移动速度", "正式抓放路径使用。", {}},
         {"运动执行", "move_service/move_mvtime", "正式移动时间", "通常保持 0。", {}},
         {"运动执行", "move_service/move_mvradii", "正式移动半径", "正式抓放路径圆滑半径。", {}},
+        {"运动执行", "move_service/pipelined_execution_enabled", "快速流水执行", "开启时安全高位段连续排队，抓取/放置接触点与最后一步仍等待；关闭时每个抬升段都停稳。", {}},
         {"运动执行", "move_service/suction_enabled", "吸盘启用", "关闭时仍走轨迹但不控制吸盘。", {}},
         {"运动执行", "move_service/suction_on_delay_sec", "吸盘开启延时", "吸上不稳时适当增大。", {}},
         {"运动执行", "move_service/suction_settle_sec", "吸附稳定等待", "刚吸上就滑时适当增大。", {}},

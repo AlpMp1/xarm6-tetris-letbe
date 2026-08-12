@@ -7,6 +7,7 @@
 #include <mutex>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <ros/ros.h>
@@ -21,6 +22,7 @@
 #include "letbe/execution_route.h"
 #include "letbe/joint_transfer_candidates.h"
 #include "letbe/motion_sequence.h"
+#include "letbe/pipeline_start_gate.h"
 #include "letbe/pick_place_waypoints.h"
 #include "letbe/runtime_config.h"
 #include "letbe/xarm_planning_client.h"
@@ -117,21 +119,7 @@ class MoveServiceNode {
       return service != nullptr && check_joint_path_client_.call(*service);
     };
     planning_calls.stop_motion = [this] {
-      xarm_msgs::SetInt16 service;
-      service.request.data = 4;
-      if (!set_state_client_.call(service)) {
-        ROS_ERROR_STREAM("failed to call controller stop service: "
-                         << config_.move_service.set_state_service);
-        return false;
-      }
-      if (service.response.ret != 0) {
-        ROS_ERROR_STREAM("controller rejected stop state: ret="
-                         << service.response.ret << ", message="
-                         << service.response.message);
-        return false;
-      }
-      ROS_ERROR("joint transfer failed after submission; controller STOP state accepted; suction remains unchanged");
-      return true;
+      return RequestControllerStop("blended transfer failure");
     };
     planning_calls.read_state = [this] { return ReadState(); };
     planning_calls.now_sec = [] { return ros::WallTime::now().toSec(); };
@@ -157,7 +145,11 @@ class MoveServiceNode {
                     << config_.move_service.move_once_service
                     << ", feedback=" << config_.move_service.pose_topic
                     << ", timeout="
-                    << config_.move_service.wait_timeout_sec << "s");
+                    << config_.move_service.wait_timeout_sec
+                    << "s, execution_policy="
+                    << (config_.move_service.pipelined_execution_enabled
+                            ? "pipelined"
+                            : "strict"));
     return true;
   }
 
@@ -199,16 +191,26 @@ class MoveServiceNode {
       return true;
     }
 
-    const MotionResult ready = ValidateReadyToStart();
+    bool continued_queued_tail = false;
+    MotionResult ready = pipeline_start_gate_.ValidateAndConsume(
+        ReadState(), ros::WallTime::now().toSec(),
+        config_.move_service.feedback_timeout_sec, &continued_queued_tail);
     if (!ready.ok) {
+      if (continued_queued_tail) {
+        ready = StopAfterSubmittedFailure(std::move(ready));
+      }
       PublishTerminalFailure(req, "precheck", ready);
       FillResponse(ready, &res);
       return true;
     }
+    request_has_accepted_motion_ = continued_queued_tail;
 
     PreparedPickPlaceStep step;
     MotionResult preparation = BuildPreparedStep(req, &step);
     if (!preparation.ok) {
+      if (request_has_accepted_motion_) {
+        preparation = StopAfterSubmittedFailure(std::move(preparation));
+      }
       PublishTerminalFailure(req, "prepare", preparation);
       FillResponse(preparation, &res);
       return true;
@@ -243,14 +245,17 @@ class MoveServiceNode {
         parameters.timeout_sec = timeout_sec;
         parameters.position_tolerance_mm =
             config_.move_service.wait_position_tolerance_mm;
+        parameters.prior_motion_queued = request_has_accepted_motion_;
         return parameters;
       };
       const auto cartesian_fallback = [&]() {
         res.transfer_mode = "cartesian_fallback";
-        return planning_client_->MoveCartesianToCartesianBlend(
+        MotionResult result = planning_client_->MoveCartesianToCartesianBlend(
             approach_target, contact_target,
             make_parameters(config_.move_service.move_mvradii,
                             config_.move_service.wait_timeout_sec));
+        request_has_accepted_motion_ = false;
+        return result;
       };
       if (!JointTransferRequested(config_.transfer_motion.enabled,
                                   candidates.size())) {
@@ -314,6 +319,7 @@ class MoveServiceNode {
                 make_parameters(config_.transfer_motion.blend_radius_mm,
                                 config_.transfer_motion.timeout_sec));
         result = execution.motion;
+        request_has_accepted_motion_ = false;
         if (result.ok) {
           joint_blend_completed = true;
           res.transfer_mode = "joint_blended";
@@ -353,13 +359,52 @@ class MoveServiceNode {
     };
     callbacks.set_suction =
         [this](bool enabled) { return SetSuction(enabled); };
+    const ros::WallTime step_started = ros::WallTime::now();
+    ros::WallTime phase_started;
+    double pick_phase_sec = 0.0;
+    double transfer_phase_sec = 0.0;
+    double place_tail_sec = 0.0;
     callbacks.report_segment =
-        [this, &req, &res](const MotionSegmentEvent& event) {
+        [this, &req, &res, &phase_started, &pick_phase_sec,
+         &transfer_phase_sec, &place_tail_sec](
+            const MotionSegmentEvent& event) {
+          if (event.phase == SegmentPhase::kStarted &&
+              (event.segment == "pick_approach" ||
+               event.segment == "pick_lift" ||
+               event.segment == "place_lift")) {
+            phase_started = ros::WallTime::now();
+          }
+          if (event.phase == SegmentPhase::kCompleted) {
+            const double elapsed = (ros::WallTime::now() - phase_started).toSec();
+            if (event.segment == "suction_on") {
+              pick_phase_sec = elapsed;
+            } else if (event.segment == "suction_off") {
+              transfer_phase_sec = elapsed;
+            } else if (event.segment == "place_lift") {
+              place_tail_sec = elapsed;
+            }
+          }
           PublishExecutionStatus(req, event, res.transfer_mode);
         };
 
     const MotionResult result = ExecutePreparedStep(step, callbacks);
+    if (result.ok && !step.wait_for_place_lift) {
+      pipeline_start_gate_.AuthorizeQueuedTail();
+    }
     FillResponse(result, &res);
+    ROS_INFO_STREAM(
+        "motion pipeline timing: step=" << req.step_index
+        << ", policy="
+        << (config_.move_service.pipelined_execution_enabled ? "pipelined"
+                                                              : "strict")
+        << ", total=" << (ros::WallTime::now() - step_started).toSec()
+        << "s, pick_phase=" << pick_phase_sec
+        << "s, transfer_phase=" << transfer_phase_sec
+        << "s, place_tail=" << place_tail_sec
+        << "s, pick_lift_wait="
+        << (step.wait_for_pick_lift ? "true" : "false")
+        << ", place_lift_wait="
+        << (step.wait_for_place_lift ? "true" : "false"));
     if (!result.ok) {
       ROS_ERROR_STREAM("move_once failed: " << res.message);
     }
@@ -406,29 +451,16 @@ class MoveServiceNode {
                             ReadState());
       }
     }
+    const bool joint_transfer_may_run =
+        config_.transfer_motion.enabled &&
+        !step->transfer_joint_candidates.empty();
+    step->wait_for_pick_lift =
+        !config_.move_service.pipelined_execution_enabled ||
+        joint_transfer_may_run;
+    step->wait_for_place_lift =
+        !config_.move_service.pipelined_execution_enabled ||
+        !req.continue_pipeline;
     return SuccessfulResult(ReadState());
-  }
-
-  MotionResult ValidateReadyToStart() const {
-    const double now_sec = ros::WallTime::now().toSec();
-    const RobotStateSnapshot state = ReadState();
-    ArrivalTarget target = ArrivalTarget::Cartesian(state.pose);
-    ArrivalLimits limits;
-    limits.deadline_sec = now_sec + 1.0;
-    limits.feedback_timeout_sec = config_.move_service.feedback_timeout_sec;
-    limits.stable_samples = 1;
-    ArrivalMonitor monitor(target, limits);
-    const ArrivalObservation observation = monitor.Observe(state, now_sec);
-    if (observation.state != WaitState::kArrived) {
-      return observation.result;
-    }
-    if (state.state != 2) {
-      std::ostringstream message;
-      message << "robot is not idle and ready (state=" << state.state << ")";
-      return FailedResult(MotionErrorCode::kUnsafeState, message.str(), 0,
-                          state);
-    }
-    return SuccessfulResult(state);
   }
 
   MotionResult MovePose(const Pose6& pose, bool wait) {
@@ -445,19 +477,60 @@ class MoveServiceNode {
 
     SetDriverWait(false);
     if (!move_lineb_client_.call(service)) {
-      return FailedResult(MotionErrorCode::kTransport,
-                          "failed to call move_lineb service", 0,
-                          ReadState());
+      return StopAfterSubmittedFailure(FailedResult(
+          MotionErrorCode::kTransport,
+          "move_lineb transport failure; submission state unknown", 0,
+          ReadState()));
     }
     if (service.response.ret != 0) {
-      return FailedResult(MotionErrorCode::kControllerRejected,
-                          service.response.message, service.response.ret,
-                          ReadState());
+      MotionResult rejected = FailedResult(
+          MotionErrorCode::kControllerRejected, service.response.message,
+          service.response.ret, ReadState());
+      return request_has_accepted_motion_
+                 ? StopAfterSubmittedFailure(std::move(rejected))
+                 : rejected;
     }
+    request_has_accepted_motion_ = true;
     if (!wait) {
       return SuccessfulResult(ReadState());
     }
-    return WaitForPose(pose, ros::WallTime::now().toSec());
+    MotionResult result = WaitForPose(pose, ros::WallTime::now().toSec());
+    if (!result.ok) {
+      return StopAfterSubmittedFailure(std::move(result));
+    }
+    request_has_accepted_motion_ = false;
+    return result;
+  }
+
+  MotionResult StopAfterSubmittedFailure(MotionResult failure) {
+    const bool stop_accepted =
+        RequestControllerStop("queued Cartesian motion failure");
+    failure.message += stop_accepted
+                           ? "; controller stop state accepted; suction unchanged"
+                           : "; STOP REQUEST FAILED; suction unchanged";
+    failure.final_state = ReadState();
+    request_has_accepted_motion_ = false;
+    return failure;
+  }
+
+  bool RequestControllerStop(const std::string& reason) {
+    xarm_msgs::SetInt16 service;
+    service.request.data = 4;
+    if (!set_state_client_.call(service)) {
+      ROS_ERROR_STREAM("failed to call controller stop service: "
+                       << config_.move_service.set_state_service
+                       << ", reason=" << reason);
+      return false;
+    }
+    if (service.response.ret != 0) {
+      ROS_ERROR_STREAM("controller rejected stop state: ret="
+                       << service.response.ret << ", message="
+                       << service.response.message << ", reason=" << reason);
+      return false;
+    }
+    ROS_ERROR_STREAM("controller STOP state accepted; suction remains unchanged; reason="
+                     << reason);
+    return true;
   }
 
   MotionResult WaitForPose(const Pose6& pose,
@@ -645,6 +718,8 @@ class MoveServiceNode {
   mutable std::mutex state_mutex_;
   RobotStateSnapshot state_;
   std::mutex execution_mutex_;
+  PipelineStartGate pipeline_start_gate_;
+  bool request_has_accepted_motion_ = false;
   std::unique_ptr<XarmPlanningClient> planning_client_;
 };
 

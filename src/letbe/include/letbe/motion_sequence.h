@@ -40,6 +40,8 @@ struct PreparedPickPlaceStep {
   int step_index = 0;
   std::array<Pose6, 6> poses{};
   std::vector<Joint6> transfer_joint_candidates;
+  bool wait_for_pick_lift = true;
+  bool wait_for_place_lift = true;
 };
 
 struct MotionCallbacks {

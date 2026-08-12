@@ -24,6 +24,7 @@ TEST(TransferRuntimeConfigTest, UsesBoundedFastTransferDefaults) {
   EXPECT_DOUBLE_EQ(config.transfer_motion.max_other_joint_jump_deg, 120.0);
   EXPECT_DOUBLE_EQ(config.transfer_motion.max_j6_jump_deg, 180.0);
   EXPECT_DOUBLE_EQ(config.move_service.feedback_timeout_sec, 1.0);
+  EXPECT_TRUE(config.move_service.pipelined_execution_enabled);
 }
 
 TEST(TransferRuntimeConfigTest, RejectsPreparationAttemptsOutsideOneToFive) {

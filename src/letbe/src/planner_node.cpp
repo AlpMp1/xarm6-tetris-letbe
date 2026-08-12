@@ -731,8 +731,11 @@ class PlannerNode {
     }
 
     StartTimingReport(advanced_stage, result);
-    for (const RobotCommand& command : result.commands) {
-      if (!CallMoveOnce(command)) {
+    for (std::size_t command_index = 0;
+         command_index < result.commands.size(); ++command_index) {
+      const RobotCommand& command = result.commands[command_index];
+      const bool continue_pipeline = command_index + 1 < result.commands.size();
+      if (!CallMoveOnce(command, continue_pipeline)) {
         FinishTimingReport(false,
                            "step_" + std::to_string(DisplayStepIndex(
                                          command.step_index)) +
@@ -1262,7 +1265,7 @@ class PlannerNode {
     timing_report_ = TimingReportState{};
   }
 
-  bool CallMoveOnce(const RobotCommand& command) {
+  bool CallMoveOnce(const RobotCommand& command, bool continue_pipeline) {
     letbe::Move_once service;
     service.request.x1 = static_cast<float>(command.pick_mm.x);
     service.request.y1 = static_cast<float>(command.pick_mm.y);
@@ -1271,6 +1274,7 @@ class PlannerNode {
     service.request.angle = static_cast<float>(command.place_yaw_rad);
     service.request.pick_angle = static_cast<float>(command.pick_yaw_rad);
     service.request.step_index = command.step_index;
+    service.request.continue_pipeline = continue_pipeline;
     for (const Joint6& candidate : command.transfer_joint_candidates) {
       service.request.transfer_joint_candidates.insert(
           service.request.transfer_joint_candidates.end(), candidate.begin(),

@@ -357,6 +357,7 @@ const std::map<std::string, ValueType>& AllowedTypes() {
       {"move_service/place_release_above_delta_mm", ValueType::kDouble},
       {"move_service/place_release_above_dwell_sec", ValueType::kDouble},
       {"move_service/feedback_timeout_sec", ValueType::kDouble},
+      {"move_service/pipelined_execution_enabled", ValueType::kBool},
       {"move_service/pick_z_model/coefficients[last]", ValueType::kDouble},
       {"move_service/place_z_model/coefficients[last]", ValueType::kDouble},
       {"path_optimization/enabled", ValueType::kBool},

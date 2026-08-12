@@ -65,6 +65,7 @@ struct BlendedMotionParameters {
   double first_radius_mm = 10.0;
   double timeout_sec = 12.0;
   double position_tolerance_mm = 1.0;
+  bool prior_motion_queued = false;
 };
 
 struct BlendedExecutionResult {
