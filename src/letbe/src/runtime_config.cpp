@@ -1,5 +1,6 @@
 #include "letbe/runtime_config.h"
 
+#include <ros/package.h>
 #include <xmlrpcpp/XmlRpcValue.h>
 
 #include <algorithm>
@@ -34,6 +35,41 @@ bool XmlRpcToString(const XmlRpc::XmlRpcValue& value, std::string* out) {
   }
   *out = static_cast<std::string>(value);
   return true;
+}
+
+std::string ResolveRosPackagePath(const std::string& path) {
+  constexpr const char* kPackagePrefix = "package://";
+  if (path.rfind(kPackagePrefix, 0) == 0) {
+    const std::string rest = path.substr(std::char_traits<char>::length(kPackagePrefix));
+    const std::size_t slash = rest.find('/');
+    const std::string package = slash == std::string::npos ? rest : rest.substr(0, slash);
+    const std::string suffix = slash == std::string::npos ? "" : rest.substr(slash + 1);
+    const std::string package_path = ros::package::getPath(package);
+    if (!package_path.empty()) {
+      return suffix.empty() ? package_path : package_path + "/" + suffix;
+    }
+    return path;
+  }
+
+  constexpr const char* kFindPrefix = "$(find ";
+  if (path.rfind(kFindPrefix, 0) == 0) {
+    const std::size_t close = path.find(')');
+    if (close != std::string::npos) {
+      const std::string package =
+          path.substr(std::char_traits<char>::length(kFindPrefix),
+                      close - std::char_traits<char>::length(kFindPrefix));
+      const std::string package_path = ros::package::getPath(package);
+      if (!package_path.empty()) {
+        std::string suffix = path.substr(close + 1);
+        if (!suffix.empty() && suffix.front() == '/') {
+          suffix.erase(suffix.begin());
+        }
+        return suffix.empty() ? package_path : package_path + "/" + suffix;
+      }
+    }
+  }
+
+  return path;
 }
 
 std::string NormalizeTaskEntryMode(std::string value) {
@@ -1201,6 +1237,7 @@ bool LoadConfig(ros::NodeHandle& private_nh, AppConfig* config, std::string* err
                    top_face.max_second_component_ratio);
   private_nh.param(top_face_prefix + "yolo/model_path",
                    top_face.yolo.model_path, top_face.yolo.model_path);
+  top_face.yolo.model_path = ResolveRosPackagePath(top_face.yolo.model_path);
   private_nh.param(top_face_prefix + "yolo/service_name",
                    top_face.yolo.service_name, top_face.yolo.service_name);
   private_nh.param(top_face_prefix + "yolo/imgsz", top_face.yolo.imgsz,

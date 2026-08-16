@@ -10,6 +10,7 @@ const runApp = {
   advancedColors: [],
   labelmeDraft: null,
   labelmeResult: null,
+  trayCornersDraft: null,
   manual: {
     annotations: [],
     activePoints: [],
@@ -1156,6 +1157,75 @@ async function openLabelmeDraft() {
   toast("已请求打开 LabelMe；如果没有弹出窗口，请在终端执行页面显示的 labelme 命令");
 }
 
+async function exportTrayCorners() {
+  const button = $("exportTrayCorners");
+  const status = $("trayCornersStatus");
+  if (button) {
+    button.disabled = true;
+    button.textContent = "正在导出…";
+  }
+  if (status) status.textContent = "正在导出托盘角点草稿…";
+  try {
+    const data = await post("/api/manual-annotations/export-tray-corners");
+    runApp.trayCornersDraft = data;
+    toast(`托盘角点草稿已导出：${data.json_path}`);
+    updateTrayCornersButtons();
+    if (status) status.textContent = `已导出：${data.json_path}`;
+  } catch (error) {
+    if (status) status.textContent = `导出失败：${error.message || error}`;
+    throw error;
+  } finally {
+    if (button) {
+      button.disabled = false;
+      button.textContent = "导出托盘角点草稿";
+    }
+  }
+}
+
+async function openTrayCornersLabelme() {
+  if (!runApp.trayCornersDraft || !runApp.trayCornersDraft.json_path) {
+    throw new Error("请先导出托盘角点草稿");
+  }
+  await post("/api/manual-annotations/open-labelme", {
+    json_path: runApp.trayCornersDraft.json_path,
+  });
+  toast("已请求打开 LabelMe；请用 Point 工具标注 TL/TR/BL/BR 四个角孔");
+}
+
+async function loadTrayCorners() {
+  if (!runApp.trayCornersDraft || !runApp.trayCornersDraft.json_path) {
+    throw new Error("请先导出托盘角点草稿");
+  }
+  const button = $("loadTrayCorners");
+  const status = $("trayCornersStatus");
+  if (button) {
+    button.disabled = true;
+    button.textContent = "正在读取…";
+  }
+  try {
+    const data = await post("/api/manual-annotations/load-tray-corners", {
+      json_path: runApp.trayCornersDraft.json_path,
+    });
+    toast(`手动托盘四角已保存：TL[${data.tl}] TR[${data.tr}] BL[${data.bl}] BR[${data.br}]；已启用手动托盘标定`);
+    if (status) {
+      status.textContent = `已标定：TL[${data.tl}] TR[${data.tr}] BL[${data.bl}] BR[${data.br}]`;
+    }
+  } finally {
+    if (button) {
+      button.disabled = false;
+      button.textContent = "读取四角标定";
+    }
+  }
+}
+
+function updateTrayCornersButtons() {
+  const hasDraft = !!(runApp.trayCornersDraft && runApp.trayCornersDraft.json_path);
+  const open = $("openTrayCornersLabelme");
+  const load = $("loadTrayCorners");
+  if (open) open.disabled = !hasDraft;
+  if (load) load.disabled = !hasDraft;
+}
+
 function bind() {
   bindManualAnnotation();
   renderLabelmeDraft();
@@ -1229,6 +1299,10 @@ function bind() {
     () => safeAction(exportLabelmeAdvancedDraft);
   $("openLabelmeDraft").onclick = () => safeAction(openLabelmeDraft);
   $("loadLabelmeResult").onclick = () => safeAction(loadLabelmeResult);
+  $("exportTrayCorners").onclick = () => safeAction(exportTrayCorners);
+  $("openTrayCornersLabelme").onclick = () => safeAction(openTrayCornersLabelme);
+  $("loadTrayCorners").onclick = () => safeAction(loadTrayCorners);
+  updateTrayCornersButtons();
 
   $("reloadConfig").onclick = () => safeAction(async () => {
     await loadRunConfig();

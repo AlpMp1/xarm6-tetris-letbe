@@ -3,6 +3,7 @@ import threading
 
 import cv2
 import numpy as np
+import rospkg
 import rospy
 from cv_bridge import CvBridge
 
@@ -18,7 +19,26 @@ class YoloTopFaceService:
         self._conf = float(rospy.get_param("~vision/top_face_refine/yolo/conf", 0.25))
         self._lock = threading.Lock()
 
+    def _resolve_ros_package_path(self, model_path):
+        if not model_path:
+            return model_path
+        rospack = rospkg.RosPack()
+        if model_path.startswith("package://"):
+            rest = model_path[len("package://") :]
+            package, _, suffix = rest.partition("/")
+            package_path = rospack.get_path(package)
+            return package_path if not suffix else f"{package_path}/{suffix}"
+        if model_path.startswith("$(find "):
+            close = model_path.find(")")
+            if close >= 0:
+                package = model_path[len("$(find ") : close]
+                suffix = model_path[close + 1 :].lstrip("/")
+                package_path = rospack.get_path(package)
+                return package_path if not suffix else f"{package_path}/{suffix}"
+        return model_path
+
     def _load_model(self, model_path):
+        model_path = self._resolve_ros_package_path(model_path)
         if self._model is not None and self._model_path == model_path:
             return self._model
         if not model_path:

@@ -112,7 +112,7 @@ vision:
     method: "yolo"
     roi_expand_px: 0
     yolo:
-      model_path: "/home/lhy/letbe_datasets/block_top_yolo_runs/roi_topface11_finetune/weights/best.pt"
+      model_path: "package://letbe/models/yolo/top_face_roi11_best.pt"
       service_name: "/letbe/yolo_top_face_refine"
       imgsz: 320
       conf: 0.25

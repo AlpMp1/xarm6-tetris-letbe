@@ -100,8 +100,8 @@ TEST(CalibrationUiTransferControlsTest, LabelmeDraftExportShowsImmediateStatus) 
   const std::string html = ReadFile(LETBE_RUN_HTML_PATH);
   const std::string script = ReadFile(LETBE_RUN_JS_PATH);
   ExpectContains(html, "id=\"labelmeDraftStatus\"");
-  ExpectContains(html, "type=\"button\" class=\"primary\">导出 LabelMe 草稿");
-  ExpectContains(script, "正在导出 LabelMe 草稿");
+  ExpectContains(html, "type=\"button\" class=\"primary\">导出必选任务草稿");
+  ExpectContains(script, "正在导出必选任务 LabelMe 草稿");
   ExpectContains(script, "导出失败：");
 }
 

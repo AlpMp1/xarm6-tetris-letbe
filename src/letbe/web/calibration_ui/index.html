@@ -160,17 +160,6 @@
             </div>
             <div class="hint">先到安全高度，确认后再下降；验证过程不会开启吸盘。</div>
           </div>
-          <div class="place-card tray-verify-card">
-            <h2>手动托盘四角标定（备选）</h2>
-            <div class="hint">自动识别不稳时的备选：在 LabelMe 里用 Point 工具点四个角孔中心（标签 TL/TR/BL/BR），程序用四点外推 140 孔网格。</div>
-            <div class="button-row">
-              <button id="exportTrayCorners">导出角点草稿</button>
-              <button id="openTrayCornersLabelme" disabled>打开 LabelMe</button>
-              <button id="loadTrayCorners" disabled>读取四角标定</button>
-            </div>
-            <div id="trayCornersStatus" class="tray-verify-status">尚未标定</div>
-            <div class="hint">标签：TL=左上、TR=右上、BL=左下、BR=右下。网格坐标约定：(0,0)=右下、(0,9)=左下、(13,0)=右上、(13,9)=左上。读取后会自动写回配置并启用手动托盘标定。</div>
-          </div>
         </div>
       </section>
 

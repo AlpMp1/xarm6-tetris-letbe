@@ -14,9 +14,7 @@ from ultralytics import YOLO
 
 DEFAULT_LABELME_DIR = pathlib.Path("/home/lhy/letbe_datasets/block_top/images")
 DEFAULT_REPLAY_ROOT = pathlib.Path("/home/lhy/letbe_datasets/opencv_replay_roi_yolo_check11")
-DEFAULT_MODEL = pathlib.Path(
-    "/home/lhy/letbe_datasets/block_top_yolo_runs/roi_topface11_finetune/weights/best.pt"
-)
+DEFAULT_MODEL = pathlib.Path(__file__).resolve().parents[1] / "models" / "yolo" / "top_face_roi11_best.pt"
 DEFAULT_OUTPUT_DIR = pathlib.Path("/home/lhy/letbe_datasets/opencv_roi_yolo_topface_eval11")
 
 

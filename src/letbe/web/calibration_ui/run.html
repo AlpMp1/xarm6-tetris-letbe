@@ -116,6 +116,27 @@
         </div>
       </section>
 
+      <section class="panel labelme-draft-panel">
+        <div class="param-head">
+          <div>
+            <h2>人工标定：托盘四角</h2>
+            <div class="hint">视觉托盘自动识别不稳时的备选。在 LabelMe 里用 Point 工具点四个角孔中心（标签 TL/TR/BL/BR），程序用四点外推 140 孔网格并写回配置。</div>
+          </div>
+          <div class="button-row">
+            <button id="exportTrayCorners" type="button" class="primary">导出托盘角点草稿</button>
+            <button id="openTrayCornersLabelme" type="button" disabled>打开 LabelMe</button>
+            <button id="loadTrayCorners" type="button" disabled>读取四角标定</button>
+          </div>
+        </div>
+        <div class="labelme-flow">
+          <div class="path-card">
+            <div class="path-title">四角标定状态</div>
+            <div id="trayCornersStatus" class="hint">尚未导出。标签：TL=左上、TR=右上、BL=左下、BR=右下。网格坐标：(0,0)=右下、(0,9)=左下、(13,0)=右上、(13,9)=左上。</div>
+          </div>
+          <div class="hint">读取四角标定后会自动写回配置并启用手动托盘标定；运行页「放置坐标来源」勾选「使用手动四角标定」即可。</div>
+        </div>
+      </section>
+
       <section class="panel run-actions">
         <div class="placement-source-card">
           <div>
