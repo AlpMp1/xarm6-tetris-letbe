@@ -35,7 +35,7 @@ camera:
 
   # 彩色曝光/增益是可编辑的推荐基线，并非硬编码的不可变值。
   # 保存新值后需要重启相机才会生效。
-  color_exposure: 25
+  color_exposure: 23
   color_gain: 15
 
 robot:
@@ -109,7 +109,15 @@ vision:
   top_face_refine:
     enabled: true
     required: true
+    method: "yolo"
     roi_expand_px: 0
+    yolo:
+      model_path: "/home/lhy/letbe_datasets/block_top_yolo_runs/roi_topface11_finetune/weights/best.pt"
+      service_name: "/letbe/yolo_top_face_refine"
+      imgsz: 320
+      conf: 0.25
+      roi_expand_px: 18
+      fallback_to_hsv: true
     highlight_v_max: 230
     hist_h_bins: 30
     hist_s_bins: 16
@@ -358,6 +366,14 @@ execution:
   # false：继续使用 calibration/place_transform 的静态放置标定。
   use_visual_tray: true
 
+  # 手动托盘四角标定（备选）：true 时用四个手动标注的角孔像素外推 140 孔网格，
+  # 跳过自动识别。与 use_visual_tray 配合（需 use_visual_tray=true 才生效）。
+  use_manual_tray_corners: true
+  manual_tray_tl: [0.0, 0.0]
+  manual_tray_tr: [0.0, 0.0]
+  manual_tray_bl: [0.0, 0.0]
+  manual_tray_br: [0.0, 0.0]
+
   # true：只打印结果和调试图，不真正调用机械臂
   # false：真正调用 /letbe/move_once 执行
   dry_run: true
@@ -585,7 +601,25 @@ move_service:
 
   # move_service_node 内部用于普通轨迹调用的速度参数。
   # 默认回到原参考工程的 200 / 500；确认稳定后再逐步提高。
-  move_mvacc: 1.28e+03
+  move_mvacc: 8.0e+02
   move_mvvelo: 4.0e+02
   move_mvtime: 0
   move_mvradii: 25
+
+# ------------------------------------------------------------------------------
+# 机器人学校准实验模块（默认关闭，与正式比赛流程完全隔离）。
+# 不接 pick_transform / place_transform；输出写入独立目录。
+# ------------------------------------------------------------------------------
+robotics_calibration:
+  enabled: false
+  pattern:
+    type: "asymmetric_circles"
+    cols: 4
+    rows: 7
+    # 相邻圆心物理间距，单位 mm。0 表示未知（仅检测，不做 PnP/手眼）。
+    # 实测值：机械臂已知平移 + 视觉追踪，6 组尺度中位数 0.6525 mm/px。
+    spacing_mm: 16.1
+  image_topic: "/camera/color/image_rect_color"
+  camera_info_topic: "/camera/color/camera_info"
+  output_root: "/tmp/letbe_robotics_calib"
+  result_path: "/tmp/letbe_robotics_calib/robotics_calibration_result.json"

@@ -1,7 +1,11 @@
 #include "letbe/target.h"
 
 #include <algorithm>
+#include <cstdint>
 #include <cmath>
+#include <iomanip>
+#include <sstream>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -121,6 +125,34 @@ bool IsCodedColor(PieceColor color) {
     default:
       return false;
   }
+}
+
+// Sample the 2x3 occupancy grid of a canonical 300x200 code image.  Each coded
+// piece is a tetromino, so the returned 6-bit pattern is exactly the block's
+// shape occupancy: which unit cells of the 2-row x 3-col grid the top face
+// covers.  The automatic pipeline decodes the binary mask this way; a manual
+// polygon warped into the same code space decodes the same way.
+int SampleStatusCode(const cv::Mat& code_mat, const VisionConfig& config) {
+  int code = 0;
+  int bit_index = 0;
+  const int margin = std::max(0, std::min(49, config.code_sample_margin_px));
+  const int sample_size = std::max(1, 100 - 2 * margin);
+  const double min_on_ratio = std::max(
+      0.0, std::min(1.0, config.code_sample_min_on_ratio));
+  for (int y = 0; y < 200; y += 100) {
+    for (int x = 0; x < 300; x += 100) {
+      const cv::Rect roi(x + margin, y + margin, sample_size, sample_size);
+      const double on_pixels =
+          cv::sum(cv::Mat(code_mat, roi))[0] / 255.0;
+      const double on_ratio =
+          on_pixels / static_cast<double>(roi.width * roi.height);
+      if (on_ratio >= min_on_ratio) {
+        code |= 1 << bit_index;
+      }
+      ++bit_index;
+    }
+  }
+  return code;
 }
 
 bool LegacyCanonicalPickPoint(const StrategyConfig& config,
@@ -255,6 +287,29 @@ bool StableCanonicalPickPoint(const StrategyConfig& config,
 
 }  // namespace
 
+std::string ManualTargetPolygonHash(const std::vector<cv::Point2d>& polygon) {
+  std::uint64_t hash = 1469598103934665603ULL;
+  const auto mix = [&](std::int64_t value) {
+    std::uint64_t word = static_cast<std::uint64_t>(value);
+    for (int i = 0; i < 8; ++i) {
+      hash ^= (word & 0xffU);
+      hash *= 1099511628211ULL;
+      word >>= 8;
+    }
+  };
+  mix(static_cast<std::int64_t>(polygon.size()));
+  for (const cv::Point2d& point : polygon) {
+    // LabelMe may round-trip JSON doubles through text, so hash centipixels
+    // instead of raw binary doubles.  That still changes on any intentional
+    // vertex edit while staying stable across harmless serialization noise.
+    mix(static_cast<std::int64_t>(std::llround(point.x * 100.0)));
+    mix(static_cast<std::int64_t>(std::llround(point.y * 100.0)));
+  }
+  std::ostringstream out;
+  out << std::hex << std::setw(16) << std::setfill('0') << hash;
+  return out.str();
+}
+
 TargetDetector::TargetDetector(const VisionConfig& vision_config)
     : TargetDetector(vision_config, StrategyConfig()) {}
 
@@ -290,10 +345,6 @@ std::map<PieceColor, std::vector<Target>> TargetDetector::Detect(
     result[target.color].push_back(target);
 
     if (annotated != nullptr) {
-      const auto points_differ = [](const cv::Point2d& lhs,
-                                    const cv::Point2d& rhs) {
-        return std::hypot(lhs.x - rhs.x, lhs.y - rhs.y) > 1e-3;
-      };
       if (target.top_face.attempted) {
         DrawRotatedRect(annotated, target.coarse_rect, cv::Scalar(0, 128, 255));
         if (target.top_face.success) {
@@ -304,17 +355,10 @@ std::map<PieceColor, std::vector<Target>> TargetDetector::Detect(
       } else {
         DrawRotatedRect(annotated, target.rect, cv::Scalar(255, 255, 255));
       }
+      // Only the final pick point is drawn.  The legacy/stable reference that
+      // was not selected used to be shown as a small secondary circle, which
+      // read as "two pick points"; operators now rely on the single final dot.
       if (!target.top_face.attempted || target.top_face.success) {
-        if (target.stable_pick_point_available &&
-          points_differ(target.legacy_pick_point, target.stable_pick_point)) {
-          if (target.stable_pick_point_selected) {
-            cv::circle(*annotated, target.legacy_pick_point, 4,
-                       cv::Scalar(255, 0, 0), 2, cv::LINE_AA);
-          } else {
-            cv::circle(*annotated, target.stable_pick_point, 4,
-                       cv::Scalar(0, 0, 255), 2, cv::LINE_AA);
-          }
-        }
         cv::circle(*annotated, target.pick_point,
                    target.top_face.success
                        ? 6
@@ -344,6 +388,193 @@ std::map<PieceColor, std::vector<Target>> TargetDetector::Detect(
     }
   }
   return result;
+}
+
+bool TargetDetector::CreateManualTarget(
+    const std::vector<cv::Point2d>& polygon,
+    PieceColor color,
+    const ManualTargetMetadata& metadata,
+    Target* target,
+    std::vector<std::string>* warnings) const {
+  if (target == nullptr || polygon.size() < 3 ||
+      color == PieceColor::WHITE || color == PieceColor::UNKNOWN) {
+    return false;
+  }
+
+  std::vector<cv::Point2f> points;
+  points.reserve(polygon.size());
+  for (const cv::Point2d& point : polygon) {
+    if (!std::isfinite(point.x) || !std::isfinite(point.y)) {
+      return false;
+    }
+    points.emplace_back(static_cast<float>(point.x),
+                        static_cast<float>(point.y));
+  }
+  const bool anchor_matches =
+      !metadata.has_polygon_hash ||
+      metadata.polygon_hash == ManualTargetPolygonHash(polygon);
+
+  Target manual;
+  manual.rect = cv::minAreaRect(points);
+  if (manual.rect.size.width <= 1e-6 || manual.rect.size.height <= 1e-6) {
+    return false;
+  }
+  // When the automatic refinement exported an anchored rectangle angle AND the
+  // operator did not actually move this polygon, reuse that angle: rebuilding
+  // the rectangle along the exact automatic axis keeps an untouched block from
+  // drifting (minAreaRect jitters for non-convex L/T/Z/S pieces).  If the
+  // polygon changed enough that its minAreaRect angle moved, honour the edit
+  // and keep the freshly-derived angle instead of locking to the stale one.
+  if (metadata.has_rect_angle) {
+    // Angle difference modulo 90 degrees: a rectangle is unchanged when its
+    // RotatedRect angle shifts by 90 deg (only the width/height swap).
+    double delta = std::fmod(std::abs(manual.rect.angle -
+                                      static_cast<float>(metadata.rect_angle)),
+                             90.0);
+    if (delta > 45.0) {
+      delta = 90.0 - delta;
+    }
+    const bool untouched = delta <= 3.0;
+    if (untouched) {
+      const double angle_rad = metadata.rect_angle * CV_PI / 180.0;
+      const cv::Point2d width_axis(std::cos(angle_rad), std::sin(angle_rad));
+      const cv::Point2d height_axis(-width_axis.y, width_axis.x);
+      double min_width = std::numeric_limits<double>::infinity();
+      double max_width = -std::numeric_limits<double>::infinity();
+      double min_height = std::numeric_limits<double>::infinity();
+      double max_height = -std::numeric_limits<double>::infinity();
+      for (const cv::Point2f& point : points) {
+        const cv::Point2d value(point.x, point.y);
+        const double w = value.dot(width_axis);
+        const double h = value.dot(height_axis);
+        min_width = std::min(min_width, w);
+        max_width = std::max(max_width, w);
+        min_height = std::min(min_height, h);
+        max_height = std::max(max_height, h);
+      }
+      const double center_width = 0.5 * (min_width + max_width);
+      const double center_height = 0.5 * (min_height + max_height);
+      const cv::Point2d center =
+          center_width * width_axis + center_height * height_axis;
+      manual.rect = cv::RotatedRect(
+          cv::Point2f(static_cast<float>(center.x),
+                      static_cast<float>(center.y)),
+          cv::Size2f(static_cast<float>(max_width - min_width),
+                     static_cast<float>(max_height - min_height)),
+          static_cast<float>(metadata.rect_angle));
+    }
+  }
+  manual.coarse_rect = manual.rect;
+  manual.color = color;
+  manual.raw_status_code =
+      metadata.has_raw_status_code ? metadata.raw_status_code : 0;
+  manual.status_code = metadata.has_status_code ? metadata.status_code : 0;
+  manual.updown = metadata.has_updown ? metadata.updown : false;
+
+  cv::Mat code_mask = cv::Mat::zeros(cv::Size(640, 480), CV_8UC1);
+  const cv::Rect bounds = cv::boundingRect(points);
+  const int width = std::max(1, bounds.x + bounds.width + 8);
+  const int height = std::max(1, bounds.y + bounds.height + 8);
+  if (width > code_mask.cols || height > code_mask.rows) {
+    code_mask = cv::Mat::zeros(cv::Size(width, height), CV_8UC1);
+  }
+  // Fill the user's polygon into the mask so SetCodeMat warps the real top-face
+  // silhouette into the canonical 300x200 code space.  For the five coded
+  // pieces the 2x3 occupancy pattern IS the block's status code (every coded
+  // piece is a tetromino), so a manual polygon decodes exactly like the
+  // automatic pipeline decodes the binary mask -- including the 180-degree
+  // updown flip that this function previously dropped.
+  std::vector<cv::Point> polygon_int;
+  polygon_int.reserve(points.size());
+  for (const cv::Point2f& point : points) {
+    polygon_int.emplace_back(cvRound(point.x), cvRound(point.y));
+  }
+  cv::fillPoly(code_mask,
+               std::vector<std::vector<cv::Point>>{polygon_int},
+               cv::Scalar(255));
+  SetCodeMat(code_mask, &manual);
+
+  // Decode the polygon occupancy strictly (no Hamming repair).  A shape that
+  // does not match the labeled color must block execution through the vision
+  // gate instead of silently guessing an orientation.
+  bool orientation_ok = true;
+  TopFaceFailureCode orientation_failure = TopFaceFailureCode::kNone;
+  std::string orientation_detail;
+  if (IsCodedColor(color)) {
+    const int observed_code = SampleStatusCode(manual.code_mat, vision_config_);
+    const auto status_it = kColorStatus.find(observed_code);
+    if (status_it != kColorStatus.end() && status_it->second == color) {
+      manual.raw_status_code = observed_code;
+      manual.status_code = observed_code;
+      manual.updown = kStatusOrientation.at(observed_code);
+      if (manual.updown) {
+        manual.yaw += CV_PI;
+      }
+    } else if (status_it != kColorStatus.end()) {
+      orientation_ok = false;
+      orientation_failure = TopFaceFailureCode::kCodeMismatch;
+      orientation_detail =
+          "manual polygon occupancy code=" + std::to_string(observed_code) +
+          " decodes as " + PieceColorToString(status_it->second) +
+          " but the shape is labeled " + PieceColorToString(color) +
+          " (metadata letbe_status=" + std::to_string(manual.status_code) +
+          ", letbe_updown=" + (manual.updown ? "true" : "false") + ")";
+    } else {
+      orientation_ok = false;
+      orientation_failure = TopFaceFailureCode::kCodeDecodeFailed;
+      orientation_detail =
+          "manual polygon occupancy code=" + std::to_string(observed_code) +
+          " is not a valid coded-piece shape (metadata letbe_status=" +
+          std::to_string(manual.status_code) + ", letbe_updown=" +
+          (manual.updown ? "true" : "false") + ")";
+    }
+    if (!orientation_ok && warnings != nullptr) {
+      warnings->push_back(PieceColorToString(color) + ": " +
+                          orientation_detail);
+    }
+  }
+
+  ComputePickPoint(&manual);
+  if (anchor_matches && metadata.has_pick_point) {
+    manual.legacy_pick_point = metadata.pick_point;
+    manual.stable_pick_point = metadata.pick_point;
+    manual.pick_point = metadata.pick_point;
+    manual.stable_pick_point_available = true;
+    manual.stable_pick_point_selected = true;
+  }
+  if (anchor_matches && metadata.has_yaw_rad &&
+      std::isfinite(metadata.yaw_rad)) {
+    manual.yaw = metadata.yaw_rad;
+    while (manual.yaw > CV_PI) {
+      manual.yaw -= 2.0 * CV_PI;
+    }
+    while (manual.yaw <= -CV_PI) {
+      manual.yaw += 2.0 * CV_PI;
+    }
+  }
+  if (!std::isfinite(manual.pick_point.x) ||
+      !std::isfinite(manual.pick_point.y) ||
+      (std::abs(manual.pick_point.x) < 1e-9 &&
+       std::abs(manual.pick_point.y) < 1e-9)) {
+    manual.legacy_pick_point = manual.rect.center;
+    manual.stable_pick_point = manual.rect.center;
+    manual.pick_point = manual.rect.center;
+    manual.stable_pick_point_available = false;
+    manual.stable_pick_point_selected = false;
+  }
+  manual.top_face.attempted = true;
+  manual.top_face.success = orientation_ok;
+  manual.top_face.failure_code = orientation_failure;
+  manual.top_face.failure_detail = orientation_detail;
+  manual.top_face.refined_rect = manual.rect;
+  manual.top_face.refined_raw_status_code = manual.raw_status_code;
+  manual.top_face.refined_status_code = manual.status_code;
+  manual.top_face.refined_updown = manual.updown;
+  manual.top_face.refined_yaw_rad = manual.yaw;
+  manual.top_face_refined = orientation_ok;
+
+  *target = manual;
+  return true;
 }
 
 bool TargetDetector::CreateTargetFromContour(const cv::Mat& binary_mask,
@@ -443,26 +674,8 @@ bool TargetDetector::DecodeStatus(Target* target) const {
   if (target == nullptr) {
     return false;
   }
-  int code = 0;
-  int bit_index = 0;
-  const int margin = std::max(
-      0, std::min(49, vision_config_.code_sample_margin_px));
-  const int sample_size = std::max(1, 100 - 2 * margin);
-  const double min_on_ratio = std::max(
-      0.0, std::min(1.0, vision_config_.code_sample_min_on_ratio));
-  for (int y = 0; y < 200; y += 100) {
-    for (int x = 0; x < 300; x += 100) {
-      const cv::Rect roi(x + margin, y + margin, sample_size, sample_size);
-      const double on_pixels = cv::sum(cv::Mat(target->code_mat, roi))[0] / 255.0;
-      const double on_ratio =
-          on_pixels / static_cast<double>(roi.width * roi.height);
-      if (on_ratio >= min_on_ratio) {
-        code |= 1 << bit_index;
-      }
-      ++bit_index;
-    }
-  }
-  target->raw_status_code = code;
+  target->raw_status_code = SampleStatusCode(target->code_mat, vision_config_);
+  const int code = target->raw_status_code;
   int resolved_code = 0;
   bool repaired = false;
   if (!ResolveStatusCode(code, vision_config_, &resolved_code, &repaired)) {

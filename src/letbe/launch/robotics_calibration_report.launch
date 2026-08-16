@@ -1,0 +1,22 @@
+<launch>
+  <!--
+    实验：机器人学校准报告。抓一帧识别圆点板，读取手眼/TCP/平面结果，
+    输出 report.json + report.md，不接正式流程。
+  -->
+  <arg name="image_topic" default="/camera/color/image_rect_color"/>
+  <arg name="output_root" default="/tmp/letbe_robotics_calib"/>
+  <arg name="cols" default="4"/>
+  <arg name="rows" default="7"/>
+  <arg name="spacing_mm" default="0.0"/>
+  <arg name="timeout_sec" default="10.0"/>
+
+  <node pkg="letbe" type="robotics_calibration_report_node"
+        name="robotics_calibration_report_node" output="screen">
+    <param name="image_topic" value="$(arg image_topic)"/>
+    <param name="output_root" value="$(arg output_root)"/>
+    <param name="cols" value="$(arg cols)"/>
+    <param name="rows" value="$(arg rows)"/>
+    <param name="spacing_mm" value="$(arg spacing_mm)"/>
+    <param name="timeout_sec" value="$(arg timeout_sec)"/>
+  </node>
+</launch>

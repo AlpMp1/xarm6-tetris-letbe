@@ -1,0 +1,15 @@
+sensor_msgs/Image image_roi
+sensor_msgs/Image candidate_mask_roi
+float32 coarse_width
+float32 coarse_height
+float32 coarse_angle_deg
+int32 color
+string model_path
+int32 imgsz
+float32 conf
+---
+bool success
+string error_code
+string message
+sensor_msgs/Image mask_roi
+float32 confidence

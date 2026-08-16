@@ -14,6 +14,8 @@
 /docs/superpowers/
 /src/docs/superpowers/
 /docs/verification/
+/experiments/
+/yolo11n-seg.pt
 
 **/__pycache__/
 **/.pytest_cache/

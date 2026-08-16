@@ -8,6 +8,8 @@ const app = {
   selected: { area: "", session_id: "", label: "" },
   lastPickFit: null,
   lastPlaceFit: null,
+  pickLabelmeDraft: null,
+  trayCornersDraft: null,
   trayVerify: {
     generation: 0,
     valid: false,
@@ -237,8 +239,15 @@ function selectedPayload() {
 function hsvPayload() {
   return {
     top_face_refine_enabled: $("topFaceEnabled").checked ? 1 : 0,
+    top_face_backend: $("topFaceBackend").value,
     fallback_to_rect: $("fallbackRect").checked ? 1 : 0,
     roi_expand: $("roiExpand").value,
+    yolo_model_path: $("pickYoloModelPath").value.trim(),
+    yolo_service_name: $("pickYoloServiceName").value.trim(),
+    yolo_imgsz: $("pickYoloImgSize").value,
+    yolo_conf: $("pickYoloConf").value,
+    yolo_roi_expand_px: $("pickYoloRoiExpand").value,
+    yolo_fallback_to_hsv: $("pickYoloFallbackHsv").checked ? 1 : 0,
     top_v_percentile: $("topVPercentile").value,
     top_v_offset: $("topVOffset").value,
     top_s_min: $("topSMin").value,
@@ -350,6 +359,16 @@ function bind() {
     toast(`已确认当前标定适用于 ${data.ip}`);
   });
 
+  $("previewPickSquares").onclick = () => previewPickSquares();
+  $("exportPickSquareDraft").onclick = () => exportPickSquareDraft();
+  $("openPickLabelme").onclick = () => openPickSquareLabelme();
+  $("reviewPickSquareResult").onclick = () => reviewPickSquareResult();
+  $("writePickSquareResult").onclick = () => writePickSquareResult();
+  updatePickSquareDraftButtons();
+  $("exportTrayCorners").onclick = () => exportTrayCorners();
+  $("openTrayCornersLabelme").onclick = () => openTrayCornersLabelme();
+  $("loadTrayCorners").onclick = () => loadTrayCorners();
+  updateTrayCornersButtons();
   $("createPick").onclick = () => safeAction(async () => {
     const data = await post("/api/session/pick/create");
     toast(`取料目录已创建: ${data.session.id}`);
@@ -504,6 +523,148 @@ function bind() {
       capturePick();
     }
   });
+}
+
+function pickSquareParams() {
+  return {
+    pixel_method: "square",
+    ...hsvPayload(),
+  };
+}
+
+function pickPickSessionId() {
+  if (!app.status || !app.status.sessions || !app.status.sessions.pick) {
+    throw new Error("请先创建取料目录");
+  }
+  return app.status.sessions.pick.id;
+}
+
+async function previewPickSquares() {
+  await safeAction(async () => {
+    const data = await post("/api/pick/preview", pickSquareParams());
+    toast(`识别到 ${data.count} 个正方形（只显示框 + 中心点）`);
+    // Open a dedicated large recognition window so the operator can zoom in on
+    // the small frames; the page itself only refreshes the small debug thumb.
+    if (!window.pickPreviewWin || window.pickPreviewWin.closed) {
+      window.pickPreviewWin = window.open("/pick_preview.html", "pickPreview");
+    }
+    if (window.pickPreviewWin) {
+      window.pickPreviewWin.focus();
+    }
+    refreshImages();
+  });
+}
+
+async function exportPickSquareDraft() {
+  await safeAction(async () => {
+    pickPickSessionId();
+    const data = await post(
+      "/api/manual-annotations/export-labelme-draft-pick-square",
+      pickSquareParams());
+    app.pickLabelmeDraft = data;
+    toast(`square 草稿已导出：${data.json_path}`);
+    refreshImages();
+    updatePickSquareDraftButtons();
+  });
+}
+
+async function openPickSquareLabelme() {
+  await safeAction(async () => {
+    if (!app.pickLabelmeDraft || !app.pickLabelmeDraft.json_path) {
+      throw new Error("请先导出 square 草稿");
+    }
+    await post("/api/manual-annotations/open-labelme", {
+      json_path: app.pickLabelmeDraft.json_path,
+    });
+    toast("已请求打开 LabelMe；如未弹出请在终端执行显示的命令");
+  });
+}
+
+async function reviewPickSquareResult() {
+  await safeAction(async () => {
+    if (!app.pickLabelmeDraft || !app.pickLabelmeDraft.json_path) {
+      throw new Error("请先导出 square 草稿");
+    }
+    const data = await post(
+      "/api/manual-annotations/review-labelme-result-pick-square", {
+        json_path: app.pickLabelmeDraft.json_path,
+      });
+    const warnings = data.warnings && data.warnings.length
+      ? ` 警告：${data.warnings.join("; ")}`
+      : "";
+    toast(`已读取修正 ${data.target_count}/${data.expected_count} 个中心点（未写回），看识别图确认${warnings}`);
+    refreshImages();
+    if (window.pickPreviewWin && !window.pickPreviewWin.closed) {
+      window.pickPreviewWin.focus();
+    }
+  });
+}
+
+async function writePickSquareResult() {
+  await safeAction(async () => {
+    if (!app.pickLabelmeDraft || !app.pickLabelmeDraft.json_path) {
+      throw new Error("请先导出 square 草稿");
+    }
+    const sessionId = pickPickSessionId();
+    const data = await post(
+      "/api/manual-annotations/load-labelme-result-pick-square", {
+        session_id: sessionId,
+        json_path: app.pickLabelmeDraft.json_path,
+      });
+    const warnings = data.warnings && data.warnings.length
+      ? ` 警告：${data.warnings.join("; ")}`
+      : "";
+    toast(`已写回 ${data.target_count}/${data.expected_count} 个点；请重新拟合取料${warnings}`);
+    refreshImages();
+  });
+}
+
+function updatePickSquareDraftButtons() {
+  const hasDraft = !!(app.pickLabelmeDraft && app.pickLabelmeDraft.json_path);
+  $("openPickLabelme").disabled = !hasDraft;
+  $("reviewPickSquareResult").disabled = !hasDraft;
+  $("writePickSquareResult").disabled = !hasDraft;
+}
+
+async function exportTrayCorners() {
+  await safeAction(async () => {
+    const data = await post(
+      "/api/manual-annotations/export-tray-corners");
+    app.trayCornersDraft = data;
+    toast(`托盘角点草稿已导出：${data.json_path}`);
+    updateTrayCornersButtons();
+  });
+}
+
+async function openTrayCornersLabelme() {
+  await safeAction(async () => {
+    if (!app.trayCornersDraft || !app.trayCornersDraft.json_path) {
+      throw new Error("请先导出托盘角点草稿");
+    }
+    await post("/api/manual-annotations/open-labelme", {
+      json_path: app.trayCornersDraft.json_path,
+    });
+    toast("已请求打开 LabelMe；请用 Point 工具标注 TL/TR/BL/BR 四个角孔");
+  });
+}
+
+async function loadTrayCorners() {
+  await safeAction(async () => {
+    if (!app.trayCornersDraft || !app.trayCornersDraft.json_path) {
+      throw new Error("请先导出托盘角点草稿");
+    }
+    const data = await post(
+      "/api/manual-annotations/load-tray-corners", {
+        json_path: app.trayCornersDraft.json_path,
+      });
+    toast(`手动托盘四角已保存：TL[${data.tl}] TR[${data.tr}] BL[${data.bl}] BR[${data.br}]；已启用手动托盘标定`);
+  });
+}
+
+function updateTrayCornersButtons() {
+  const hasDraft = !!(app.trayCornersDraft && app.trayCornersDraft.json_path);
+  $("openTrayCornersLabelme").disabled = !hasDraft;
+  $("loadTrayCorners").disabled = !hasDraft;
 }
 
 async function capturePick() {

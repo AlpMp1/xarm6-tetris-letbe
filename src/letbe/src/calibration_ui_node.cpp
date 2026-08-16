@@ -24,6 +24,8 @@
 #include <cv_bridge/cv_bridge.h>
 #include <image_transport/image_transport.h>
 #include <opencv2/imgcodecs.hpp>
+#include <opencv2/imgproc.hpp>
+#include <orbbec_camera/json.hpp>
 #include <ros/package.h>
 #include <ros/ros.h>
 #include <sensor_msgs/image_encodings.h>
@@ -40,6 +42,7 @@
 #include "letbe/calibration_session.h"
 #include "letbe/circle_pick_extractor.h"
 #include "letbe/execution_approval_gate.h"
+#include "letbe/manual_labelme.h"
 #include "letbe/pick_square_extractor.h"
 #include "letbe/robot_connection.h"
 #include "letbe/runtime_config.h"
@@ -47,6 +50,7 @@
 #include "letbe/runtime_status_json.h"
 #include "letbe/simple_http_server.h"
 #include "letbe/tray_grid_mvp.h"
+#include "letbe/vision_pipeline.h"
 #include "letbe/xarm_prepared_move.h"
 
 namespace letbe {
@@ -687,6 +691,9 @@ class CalibrationUiNode {
     if (request.path == "/styles.css") {
       return ServeFile("styles.css");
     }
+    if (request.path == "/pick_preview.html") {
+      return ServeFile("pick_preview.html");
+    }
 
     if (request.path == "/api/status") return HandleStatus();
     if (request.path == "/api/logs") return HandleLogs();
@@ -694,6 +701,38 @@ class CalibrationUiNode {
     if (request.path == "/api/run/config") return HandleRunConfig();
     if (request.path == "/api/image/latest.jpg") return HandleLatestImage();
     if (request.path == "/api/image/debug.jpg") return HandleDebugImage();
+    if (request.path == "/api/image/pick-preview.jpg") {
+      return HandlePickPreviewImage();
+    }
+    if (request.method == "POST" &&
+        request.path == "/api/manual-annotations/save") {
+      return HandleManualAnnotationsSave(request);
+    }
+    if (request.method == "POST" &&
+        request.path == "/api/manual-annotations/export-labelme-draft") {
+      return HandleExportLabelmeDraft(0);
+    }
+    if (request.method == "POST" &&
+        request.path ==
+            "/api/manual-annotations/export-labelme-draft-advanced") {
+      const auto total = ParseInt(Param(request, "advanced_expected_total", ""));
+      if (!total.has_value() || *total < 1 || *total > 35) {
+        return JsonError(400, "进阶目标数量必须是 1 到 35",
+                         "bad_advanced_total");
+      }
+      if (TrimAscii(Param(request, "advanced_color_order", "")).empty()) {
+        return JsonError(400, "进阶颜色顺序不能为空", "bad_advanced_order");
+      }
+      return HandleExportLabelmeDraft(*total);
+    }
+    if (request.method == "POST" &&
+        request.path == "/api/manual-annotations/open-labelme") {
+      return HandleOpenLabelme(request);
+    }
+    if (request.method == "POST" &&
+        request.path == "/api/manual-annotations/load-labelme-result") {
+      return HandleLoadLabelmeResult(request);
+    }
 
     if (request.method == "POST" && request.path == "/api/process/camera/start") {
       return HandleStartCamera(request);
@@ -738,6 +777,32 @@ class CalibrationUiNode {
     if (request.method == "POST" && request.path == "/api/pick/capture") {
       return HandlePickCapture(request);
     }
+    if (request.method == "POST" && request.path == "/api/pick/preview") {
+      return HandlePickSquarePreview(request);
+    }
+    if (request.method == "POST" &&
+        request.path ==
+            "/api/manual-annotations/export-labelme-draft-pick-square") {
+      return HandleExportPickSquareDraft(request);
+    }
+    if (request.method == "POST" &&
+        request.path ==
+            "/api/manual-annotations/load-labelme-result-pick-square") {
+      return HandleLoadPickSquareResult(request);
+    }
+    if (request.method == "POST" &&
+        request.path ==
+            "/api/manual-annotations/review-labelme-result-pick-square") {
+      return HandleReviewPickSquareResult(request);
+    }
+    if (request.method == "POST" &&
+        request.path == "/api/manual-annotations/export-tray-corners") {
+      return HandleExportTrayCorners(request);
+    }
+    if (request.method == "POST" &&
+        request.path == "/api/manual-annotations/load-tray-corners") {
+      return HandleLoadTrayCorners(request);
+    }
 
     if (request.method == "POST" && request.path == "/api/robot/move-selected") {
       return HandleMoveSelected(request);
@@ -779,6 +844,14 @@ class CalibrationUiNode {
     if (request.method == "POST" && request.path == "/api/run/required/start") {
       return HandleRunStart(request, "required");
     }
+    if (request.method == "POST" &&
+        request.path == "/api/run/manual-required/start") {
+      return HandleRunStart(request, "manual_required");
+    }
+    if (request.method == "POST" &&
+        request.path == "/api/run/manual-advanced/start") {
+      return HandleRunStart(request, "manual_advanced");
+    }
     if (request.method == "POST" && request.path == "/api/run/advanced/start") {
       return HandleRunStart(request, "advanced");
     }
@@ -805,6 +878,7 @@ class CalibrationUiNode {
     response.content_type = http::GuessMimeType(path.string());
     response.body.assign(std::istreambuf_iterator<char>(input),
                          std::istreambuf_iterator<char>());
+    response.headers["Cache-Control"] = "no-store";
     return response;
   }
 
@@ -923,6 +997,23 @@ class CalibrationUiNode {
     return JpegResponse(frame);
   }
 
+  // Dedicated full-resolution pick-square recognition image, kept separate from
+  // latest_debug_ so the "看识别图" pop-up window stays stable even if other
+  // calibration actions overwrite the shared debug frame.
+  http::HttpResponse HandlePickPreviewImage() {
+    cv::Mat frame;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      if (!latest_pick_preview_.empty()) {
+        frame = latest_pick_preview_.clone();
+      }
+    }
+    if (frame.empty()) {
+      return JsonError(404, "no pick preview yet", "no_pick_preview");
+    }
+    return JpegResponse(frame);
+  }
+
   http::HttpResponse JpegResponse(const cv::Mat& image) {
     std::vector<unsigned char> encoded;
     if (!cv::imencode(".jpg", image, encoded)) {
@@ -933,6 +1024,967 @@ class CalibrationUiNode {
     response.body.assign(reinterpret_cast<const char*>(encoded.data()), encoded.size());
     response.headers["Cache-Control"] = "no-store";
     return response;
+  }
+
+  http::HttpResponse HandleManualAnnotationsSave(
+      const http::HttpRequest& request) {
+    const std::string basename = Param(request, "basename", "");
+    const std::string labelme_json = Param(request, "labelme_json", "");
+    if (labelme_json.empty()) {
+      return JsonError(400, "人工标注 JSON 不能为空", "empty_annotation");
+    }
+    if (labelme_json.size() > 2 * 1024 * 1024) {
+      return JsonError(400, "人工标注 JSON 过大", "annotation_too_large");
+    }
+
+    std::string safe_basename =
+        basename.empty() ? "manual_" + NowStamp() : basename;
+    for (char& c : safe_basename) {
+      if (!std::isalnum(static_cast<unsigned char>(c)) && c != '_' && c != '-') {
+        c = '_';
+      }
+    }
+    if (safe_basename.empty()) {
+      safe_basename = "manual_" + NowStamp();
+    }
+
+    cv::Mat frame;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      if (!latest_frame_.empty()) {
+        frame = latest_frame_.clone();
+      }
+    }
+    if (frame.empty()) {
+      return JsonError(409, "当前没有可保存的去畸变图", "no_image");
+    }
+
+    const fs::path root = fs::path("/tmp/letbe_manual_annotations");
+    std::error_code ec;
+    fs::create_directories(root, ec);
+    if (ec) {
+      return JsonError(500, "创建人工标注目录失败: " + ec.message(),
+                       "mkdir_failed");
+    }
+
+    const fs::path image_path = root / (safe_basename + ".png");
+    const fs::path json_path = root / (safe_basename + ".json");
+    if (!cv::imwrite(image_path.string(), frame)) {
+      return JsonError(500, "保存人工标注图片失败", "image_save_failed");
+    }
+    std::ofstream output(json_path);
+    if (!output.is_open()) {
+      return JsonError(500, "保存人工标注 JSON 失败", "json_save_failed");
+    }
+    output << labelme_json << "\n";
+    output.close();
+
+    AddLog("manual", "info",
+           "saved manual annotation " + json_path.string());
+    std::ostringstream data;
+    data << "{\"basename\":" << Q(safe_basename)
+         << ",\"image_path\":" << Q(image_path.string())
+         << ",\"json_path\":" << Q(json_path.string()) << "}";
+    return JsonResponse(data.str(), "manual annotation saved");
+  }
+
+  fs::path ManualDraftRoot() const {
+    return fs::path("/tmp/letbe_labelme_drafts");
+  }
+
+  bool ResolveManualDraftJson(const std::string& json_path_text,
+                              fs::path* json_path,
+                              std::string* error) const {
+    if (json_path_text.empty()) {
+      if (error != nullptr) {
+        *error = "json_path 不能为空";
+      }
+      return false;
+    }
+    std::error_code ec;
+    const fs::path root = fs::weakly_canonical(ManualDraftRoot(), ec);
+    if (ec) {
+      if (error != nullptr) {
+        *error = "LabelMe 草稿目录不可访问: " + ec.message();
+      }
+      return false;
+    }
+    const fs::path resolved = fs::weakly_canonical(json_path_text, ec);
+    if (ec || !fs::exists(resolved)) {
+      if (error != nullptr) {
+        *error = "LabelMe JSON 不存在";
+      }
+      return false;
+    }
+    const std::string root_text = root.string();
+    const std::string path_text = resolved.string();
+    if (path_text.rfind(root_text + "/", 0) != 0) {
+      if (error != nullptr) {
+        *error = "只能使用导出的 LabelMe 草稿目录内文件";
+      }
+      return false;
+    }
+    if (resolved.extension() != ".json") {
+      if (error != nullptr) {
+        *error = "LabelMe 路径必须是 .json 文件";
+      }
+      return false;
+    }
+    if (json_path != nullptr) {
+      *json_path = resolved;
+    }
+    return true;
+  }
+
+  std::string WarningsJson(const std::vector<std::string>& warnings) const {
+    std::ostringstream out;
+    out << "[";
+    for (size_t i = 0; i < warnings.size(); ++i) {
+      if (i > 0) {
+        out << ",";
+      }
+      out << Q(warnings[i]);
+    }
+    out << "]";
+    return out.str();
+  }
+
+  std::string RotatedRectLabelmePointsJson(const cv::RotatedRect& rect) const {
+    cv::Point2f points[4];
+    rect.points(points);
+    std::ostringstream out;
+    out << "[";
+    for (int i = 0; i < 4; ++i) {
+      if (i > 0) {
+        out << ",";
+      }
+      out << "[" << NumJson(points[i].x) << "," << NumJson(points[i].y)
+          << "]";
+    }
+    out << "]";
+    return out.str();
+  }
+
+  std::string LabelmePointsJson(
+      const std::vector<cv::Point2d>& points) const {
+    std::ostringstream out;
+    out << "[";
+    for (std::size_t i = 0; i < points.size(); ++i) {
+      if (i > 0) {
+        out << ",";
+      }
+      out << "[" << NumJson(points[i].x) << "," << NumJson(points[i].y)
+          << "]";
+    }
+    out << "]";
+    return out.str();
+  }
+
+  // Export the refined top-face mask silhouette as a LabelMe polygon whenever
+  // the automatic refinement succeeded, falling back to the coarse rotated
+  // rectangle otherwise.  Coded pieces are non-convex tetrominoes, so their
+  // real edge polygon (with the notch) is what lets a human -- and the manual
+  // decode path -- judge the in-plane orientation.
+  std::vector<cv::Point2d> TopFaceLabelmePoints(const Target& target) const {
+    if (target.top_face.success && !target.top_face.refined_mask_roi.empty()) {
+      std::vector<std::vector<cv::Point>> contours;
+      cv::findContours(target.top_face.refined_mask_roi.clone(), contours,
+                       cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
+      const auto largest = std::max_element(
+          contours.begin(), contours.end(),
+          [](const std::vector<cv::Point>& lhs,
+             const std::vector<cv::Point>& rhs) {
+            return cv::contourArea(lhs) < cv::contourArea(rhs);
+          });
+      if (largest != contours.end() && largest->size() >= 3) {
+        std::vector<cv::Point> approx;
+        // Keep the silhouette compact (<= 16 vertices).  If the outline is
+        // still too detailed, coarsen the epsilon rather than truncating the
+        // point list, so the polygon stays a coherent closed shape.
+        double epsilon = 0.01 * cv::arcLength(*largest, true);
+        for (int attempt = 0; attempt < 8; ++attempt) {
+          cv::approxPolyDP(*largest, approx, epsilon, true);
+          if (approx.size() >= 3 &&
+              (approx.size() <= 16 || attempt == 7)) {
+            break;
+          }
+          epsilon *= 1.5;
+        }
+        if (approx.size() >= 3) {
+          std::vector<cv::Point2d> points;
+          points.reserve(approx.size());
+          for (std::size_t i = 0; i < approx.size(); ++i) {
+            points.emplace_back(approx[i].x + target.top_face.roi.x,
+                                approx[i].y + target.top_face.roi.y);
+          }
+          return points;
+        }
+      }
+    }
+    cv::Point2f rect_points[4];
+    target.rect.points(rect_points);
+    std::vector<cv::Point2d> points;
+    points.reserve(4);
+    for (const cv::Point2f& point : rect_points) {
+      points.emplace_back(point.x, point.y);
+    }
+    return points;
+  }
+
+  std::string TopFaceLabelmePointsJson(const Target& target) const {
+    return LabelmePointsJson(TopFaceLabelmePoints(target));
+  }
+
+  std::string LabelmeDraftJson(const VisionResult& result,
+                               const std::string& image_name,
+                               int expected_total) const {
+    std::ostringstream out;
+    out << "{\n"
+        << "  \"version\": \"5.5.0\",\n"
+        << "  \"flags\": {},\n"
+        << "  \"shapes\": [\n";
+    bool first = true;
+    int index = 0;
+    for (PieceColor color : ManagedPieceColors()) {
+      const auto it = result.targets_by_color.find(color);
+      if (it == result.targets_by_color.end()) {
+        continue;
+      }
+      for (const Target& target : it->second) {
+        if (target.rect.size.width <= 0.0 || target.rect.size.height <= 0.0) {
+          continue;
+        }
+        if (!first) {
+          out << ",\n";
+        }
+        first = false;
+        const std::string color_name = PieceColorToString(color);
+        const std::vector<cv::Point2d> labelme_points =
+            TopFaceLabelmePoints(target);
+        std::ostringstream description;
+        description << "letbe_auto_draft index=" << index
+                    << " top_face="
+                    << (target.top_face.success ? "refined"
+                                                : "coarse_or_legacy")
+                    << " letbe_raw=" << target.raw_status_code
+                    << " letbe_status=" << target.status_code
+                    << " letbe_updown="
+                    << (target.updown ? "true" : "false")
+                    << " letbe_rect_angle=" << target.rect.angle
+                    << " letbe_yaw_rad=" << target.yaw
+                    << " letbe_pick_x=" << target.pick_point.x
+                    << " letbe_pick_y=" << target.pick_point.y
+                    << " letbe_points_hash="
+                    << ManualTargetPolygonHash(labelme_points);
+        out << "    {\n"
+            << "      \"label\": " << Q(color_name) << ",\n"
+            << "      \"points\": " << LabelmePointsJson(labelme_points)
+            << ",\n"
+            << "      \"group_id\": null,\n"
+            << "      \"description\": " << Q(description.str()) << ",\n"
+            << "      \"shape_type\": \"polygon\",\n"
+            << "      \"flags\": {}\n"
+            << "    }";
+        ++index;
+      }
+    }
+    out << "\n  ],\n"
+        << "  \"imagePath\": " << Q(image_name) << ",\n"
+        << "  \"imageData\": null,\n"
+        << "  \"imageHeight\": " << result.working_image.rows << ",\n"
+        << "  \"imageWidth\": " << result.working_image.cols << ",\n"
+        << "  \"letbe_expected_total\": " << expected_total << "\n"
+        << "}\n";
+    return out.str();
+  }
+
+  // Pick-square LabelMe draft: one polygon per detected square, using the
+  // refined (or coarse) frame corners.  The tail keeps the same
+  // letbe_expected_total field and the imageWidth line keeps its trailing
+  // comma so the JSON stays valid.
+  std::string PickSquareLabelmeDraftJson(
+      const calibration::PickExtractionResult& result,
+      const std::string& image_name,
+      int expected_total) const {
+    std::ostringstream out;
+    out << "{\n  \"version\": \"5.5.0\",\n  \"flags\": {},\n  \"shapes\": [\n";
+    bool first = true;
+    int index = 0;
+    for (const calibration::PickDetection& detection : result.detections) {
+      const std::vector<cv::Point2f>& corners =
+          !detection.top_corners.empty() ? detection.top_corners
+                                         : detection.coarse_corners;
+      if (corners.size() < 3) {
+        continue;
+      }
+      if (!first) {
+        out << ",\n";
+      }
+      first = false;
+      std::ostringstream description;
+      description << "letbe_pick_square index=" << index;
+      out << "    {\n"
+          << "      \"label\": " << Q(detection.label) << ",\n"
+          << "      \"points\": [";
+      for (std::size_t i = 0; i < corners.size(); ++i) {
+        if (i > 0) {
+          out << ",";
+        }
+        out << "[" << NumJson(corners[i].x) << "," << NumJson(corners[i].y)
+            << "]";
+      }
+      out << "],\n"
+          << "      \"group_id\": null,\n"
+          << "      \"description\": " << Q(description.str()) << ",\n"
+          << "      \"shape_type\": \"polygon\",\n"
+          << "      \"flags\": {}\n"
+          << "    }";
+      ++index;
+    }
+    out << "\n  ],\n"
+        << "  \"imagePath\": " << Q(image_name) << ",\n"
+        << "  \"imageData\": null,\n"
+        << "  \"imageHeight\": " << result.debug_image.rows << ",\n"
+        << "  \"imageWidth\": " << result.debug_image.cols << ",\n"
+        << "  \"letbe_expected_total\": " << expected_total << "\n"
+        << "}\n";
+    return out.str();
+  }
+
+  // Export a LabelMe draft. expected_total_override == 0 exports the required
+  // draft (vision.expected_total_targets, i.e. 35); a positive value exports an
+  // advanced draft whose vision gate is judged against that target count, so
+  // the exported shapes match how many blocks are actually placed.
+  http::HttpResponse HandleExportLabelmeDraft(int expected_total_override) {
+    cv::Mat frame;
+    AppConfig draft_config;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      if (!latest_frame_.empty()) {
+        frame = latest_frame_.clone();
+      }
+      draft_config = config_;
+    }
+    if (frame.empty()) {
+      return JsonError(409, "当前没有可导出的去畸变图", "no_image");
+    }
+
+    // latest_frame_ has already passed through ImageCallback's optional mirror,
+    // so disable a second mirror in VisionPipeline to keep LabelMe shapes aligned
+    // with the exported clean image.
+    draft_config.vision.mirror_image = false;
+    if (expected_total_override > 0) {
+      draft_config.vision.expected_total_targets = expected_total_override;
+    }
+
+    VisionPipeline pipeline(draft_config);
+    std::string error;
+    VisionResult result;
+    if (!pipeline.ProcessDetectionsOnly(frame, &result, &error)) {
+      return JsonError(500, "视觉管线处理失败: " + error,
+                       "vision_process_failed");
+    }
+
+    const fs::path root = ManualDraftRoot();
+    std::error_code ec;
+    fs::create_directories(root, ec);
+    if (ec) {
+      return JsonError(500, "创建 LabelMe 草稿目录失败: " + ec.message(),
+                       "mkdir_failed");
+    }
+
+    const std::string basename =
+        expected_total_override > 0
+            ? "labelme_adv_draft_" + NowStamp()
+            : "labelme_draft_" + NowStamp();
+    const std::string image_name = basename + ".png";
+    const fs::path image_path = root / image_name;
+    const fs::path debug_path = root / (basename + "_debug.png");
+    const fs::path json_path = root / (basename + ".json");
+
+    if (!cv::imwrite(image_path.string(), frame)) {
+      return JsonError(500, "保存 LabelMe clean 图片失败", "image_save_failed");
+    }
+    if (!result.annotated.empty()) {
+      cv::imwrite(debug_path.string(), result.annotated);
+      std::lock_guard<std::mutex> lock(mutex_);
+      latest_debug_ = result.annotated.clone();
+    }
+
+    std::ofstream json_output(json_path);
+    if (!json_output.is_open()) {
+      return JsonError(500, "保存 LabelMe JSON 失败", "json_save_failed");
+    }
+    json_output << LabelmeDraftJson(result, image_name,
+                                    draft_config.vision.expected_total_targets);
+    json_output.close();
+
+    AddLog("manual", "info",
+           "exported LabelMe draft " + json_path.string() +
+               " targets=" + std::to_string(result.total_targets));
+    std::ostringstream data;
+    data << "{\"basename\":" << Q(basename)
+         << ",\"image_path\":" << Q(image_path.string())
+         << ",\"json_path\":" << Q(json_path.string())
+         << ",\"debug_path\":" << Q(debug_path.string())
+         << ",\"target_count\":" << result.total_targets
+         << ",\"expected_count\":" << draft_config.vision.expected_total_targets
+         << ",\"gate_ready\":" << BoolJson(result.gate.ready)
+         << ",\"gate_reason\":" << Q(result.gate.block_reason) << "}";
+    return JsonResponse(data.str(), "LabelMe draft exported");
+  }
+
+  http::HttpResponse HandleOpenLabelme(const http::HttpRequest& request) {
+    const std::string json_path_text = Param(request, "json_path", "");
+    fs::path json_path;
+    std::string error;
+    if (!ResolveManualDraftJson(json_path_text, &json_path, &error)) {
+      return JsonError(400, error, "bad_labelme_path");
+    }
+    const std::string path_text = json_path.string();
+
+    const pid_t pid = ::fork();
+    if (pid < 0) {
+      return JsonError(500, "启动 LabelMe 失败: fork failed", "fork_failed");
+    }
+    if (pid == 0) {
+      ::setsid();
+      ::execlp("labelme", "labelme", path_text.c_str(),
+               static_cast<char*>(nullptr));
+      _exit(127);
+    }
+    AddLog("manual", "info", "requested LabelMe open for " + path_text);
+    return JsonResponse("{\"pid\":" + std::to_string(pid) + "}",
+                        "LabelMe open requested");
+  }
+
+  http::HttpResponse HandleLoadLabelmeResult(
+      const http::HttpRequest& request) {
+    const std::string json_path_text = Param(request, "json_path", "");
+    fs::path json_path;
+    std::string error;
+    if (!ResolveManualDraftJson(json_path_text, &json_path, &error)) {
+      return JsonError(400, error, "bad_labelme_path");
+    }
+
+    AppConfig manual_config;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      manual_config = config_;
+    }
+    manual_config.vision.mirror_image = false;
+
+    ManualLabelmeResult manual_result;
+    if (!LoadManualLabelmeTargets(json_path.string(), manual_config,
+                                  &manual_result, &error)) {
+      return JsonError(400, "读取 LabelMe 修正结果失败: " + error,
+                       "labelme_parse_failed");
+    }
+
+    fs::path image_path = json_path;
+    image_path.replace_extension(".png");
+    cv::Mat preview = cv::imread(image_path.string(), cv::IMREAD_COLOR);
+    if (preview.empty()) {
+      std::lock_guard<std::mutex> lock(mutex_);
+      if (!latest_frame_.empty()) {
+        preview = latest_frame_.clone();
+      }
+    }
+    const int expected_total = ManualLabelmeExpectedTotal(
+        json_path.string(), manual_config.vision.expected_total_targets);
+    fs::path debug_path = json_path;
+    debug_path.replace_extension("");
+    debug_path = debug_path.string() + "_manual_debug.png";
+    if (!preview.empty()) {
+      DrawManualLabelmeTargets(manual_result, &preview);
+      cv::putText(preview,
+                  "manual total=" + std::to_string(manual_result.total_targets) +
+                      "/" + std::to_string(expected_total),
+                  cv::Point(20, 30), cv::FONT_HERSHEY_SIMPLEX, 0.55,
+                  cv::Scalar(255, 255, 255), 1, cv::LINE_AA);
+      cv::imwrite(debug_path.string(), preview);
+      std::lock_guard<std::mutex> lock(mutex_);
+      latest_debug_ = preview.clone();
+    }
+
+    AddLog("manual", "info",
+           "loaded LabelMe result " + json_path.string() +
+               " targets=" + std::to_string(manual_result.total_targets) +
+               "/" + std::to_string(expected_total) +
+               " counts=" + ManualLabelmeCountsSummary(manual_result));
+    std::ostringstream data;
+    data << "{\"json_path\":" << Q(json_path.string())
+         << ",\"debug_path\":" << Q(debug_path.string())
+         << ",\"target_count\":" << manual_result.total_targets
+         << ",\"expected_count\":" << expected_total
+         << ",\"counts\":{";
+    bool first = true;
+    for (PieceColor color : ManagedPieceColors()) {
+      if (!first) {
+        data << ",";
+      }
+      first = false;
+      const auto it = manual_result.targets_by_color.find(color);
+      const int count = it == manual_result.targets_by_color.end()
+                            ? 0
+                            : static_cast<int>(it->second.size());
+      data << Q(PieceColorToString(color)) << ":" << count;
+    }
+    data << "},\"warnings\":" << WarningsJson(manual_result.warnings)
+         << "}";
+    return JsonResponse(data.str(), "LabelMe result loaded");
+  }
+
+  // Re-run the pick-square extractor against the latest frame and show the
+  // simplified recognition image (frame + center dot) without writing CSV.
+  // Backs the "看识别图" button in the calibration pick tab.
+  http::HttpResponse HandlePickSquarePreview(const http::HttpRequest& request) {
+    cv::Mat frame;
+    AppConfig draft_config;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      if (!latest_frame_.empty()) {
+        frame = latest_frame_.clone();
+      }
+      draft_config = config_;
+    }
+    if (frame.empty()) {
+      return JsonError(409, "当前没有可识别的取料帧", "no_image");
+    }
+    draft_config.vision.mirror_image = false;
+
+    calibration::PickExtractionResult extraction;
+    std::string error;
+    const calibration::PickExtractorOptions options =
+        PickOptionsFromRequest(request);
+    if (!calibration::ExtractPickSquares(frame, options, &extraction, &error)) {
+      return JsonError(500, error, "extract_failed");
+    }
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      latest_debug_ = extraction.debug_image.clone();
+      latest_pick_preview_ = extraction.debug_image.clone();
+    }
+    std::ostringstream data;
+    data << "{\"count\":" << extraction.detections.size()
+         << ",\"warning\":" << Q(extraction.warning) << "}";
+    return JsonResponse(data.str(), "pick square preview rendered");
+  }
+
+  // Export a LabelMe draft for the detected pick squares so the operator can
+  // correct the frames by hand and write the corrected centers back to CSV.
+  http::HttpResponse HandleExportPickSquareDraft(const http::HttpRequest& request) {
+    cv::Mat frame;
+    AppConfig draft_config;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      if (!latest_frame_.empty()) {
+        frame = latest_frame_.clone();
+      }
+      draft_config = config_;
+    }
+    if (frame.empty()) {
+      return JsonError(409, "当前没有可导出的取料帧", "no_image");
+    }
+    draft_config.vision.mirror_image = false;
+
+    calibration::PickExtractionResult extraction;
+    std::string error;
+    const calibration::PickExtractorOptions options =
+        PickOptionsFromRequest(request);
+    if (!calibration::ExtractPickSquares(frame, options, &extraction, &error)) {
+      return JsonError(500, error, "extract_failed");
+    }
+
+    const fs::path root = ManualDraftRoot();
+    std::error_code ec;
+    fs::create_directories(root, ec);
+    if (ec) {
+      return JsonError(500, "创建 LabelMe 草稿目录失败: " + ec.message(),
+                       "mkdir_failed");
+    }
+    const std::string basename = "pick_square_draft_" + NowStamp();
+    const std::string image_name = basename + ".png";
+    const fs::path image_path = root / image_name;
+    const fs::path debug_path = root / (basename + "_debug.png");
+    const fs::path json_path = root / (basename + ".json");
+    if (!cv::imwrite(image_path.string(), frame)) {
+      return JsonError(500, "保存 LabelMe clean 图片失败", "image_save_failed");
+    }
+    if (!extraction.debug_image.empty()) {
+      cv::imwrite(debug_path.string(), extraction.debug_image);
+      std::lock_guard<std::mutex> lock(mutex_);
+      latest_debug_ = extraction.debug_image.clone();
+    }
+    std::ofstream json_output(json_path);
+    if (!json_output.is_open()) {
+      return JsonError(500, "保存 LabelMe JSON 失败", "json_save_failed");
+    }
+    json_output << PickSquareLabelmeDraftJson(
+        extraction, image_name,
+        static_cast<int>(extraction.detections.size()));
+    json_output.close();
+
+    std::ostringstream data;
+    data << "{\"json_path\":" << Q(json_path.string())
+         << ",\"debug_path\":" << Q(debug_path.string())
+         << ",\"target_count\":" << extraction.detections.size()
+         << ",\"expected_count\":" << extraction.detections.size() << "}";
+    return JsonResponse(data.str(), "pick square LabelMe draft exported");
+  }
+
+  // Parse a corrected pick-square LabelMe JSON into per-label frame centers.
+  // On failure writes an error message into `*error` and returns false.
+  bool ParsePickSquareCorrections(const fs::path& json_path,
+                                  std::map<std::string, cv::Point2d>* centers,
+                                  std::vector<std::string>* warnings,
+                                  std::string* error) {
+    if (centers == nullptr || warnings == nullptr) {
+      if (error != nullptr) {
+        *error = "parse output pointer is null";
+      }
+      return false;
+    }
+    centers->clear();
+    nlohmann::json root;
+    try {
+      std::ifstream input(json_path);
+      input >> root;
+    } catch (const std::exception& e) {
+      if (error != nullptr) {
+        *error = std::string("invalid LabelMe JSON: ") + e.what();
+      }
+      return false;
+    }
+    if (!root.is_object() || !root.contains("shapes") ||
+        !root["shapes"].is_array()) {
+      if (error != nullptr) {
+        *error = "LabelMe JSON missing shapes array";
+      }
+      return false;
+    }
+
+    int shape_index = 0;
+    for (const nlohmann::json& shape : root["shapes"]) {
+      ++shape_index;
+      const std::string label = shape.value("label", std::string());
+      if (label.empty()) {
+        warnings->push_back("shape " + std::to_string(shape_index) +
+                            ": empty label");
+        continue;
+      }
+      std::vector<cv::Point2f> points;
+      if (!shape.contains("points") || !shape["points"].is_array() ||
+          shape["points"].size() < 3) {
+        warnings->push_back("shape " + std::to_string(shape_index) +
+                            ": polygon needs at least 3 points");
+        continue;
+      }
+      bool points_ok = true;
+      for (const nlohmann::json& item : shape["points"]) {
+        if (!item.is_array() || item.size() < 2 || !item[0].is_number() ||
+            !item[1].is_number()) {
+          points_ok = false;
+          break;
+        }
+        points.emplace_back(static_cast<float>(item[0].get<double>()),
+                            static_cast<float>(item[1].get<double>()));
+      }
+      if (!points_ok) {
+        warnings->push_back("shape " + std::to_string(shape_index) +
+                            ": invalid polygon point");
+        continue;
+      }
+      const cv::RotatedRect frame_rect = cv::minAreaRect(points);
+      (*centers)[label] =
+          cv::Point2d(frame_rect.center.x, frame_rect.center.y);
+    }
+    return true;
+  }
+
+  // Draw the corrected square frames + center dots over the current frame so
+  // the operator can review before writing anything back to CSV.
+  void DrawPickSquareCorrections(const std::map<std::string, cv::Point2d>& centers,
+                                 cv::Mat* image) {
+    if (image == nullptr || image->empty()) {
+      return;
+    }
+    // The frames themselves are stored only in the JSON; here we draw the
+    // center dots which are what the pick calibration actually consumes.
+    for (const auto& entry : centers) {
+      const cv::Point center(cvRound(entry.second.x), cvRound(entry.second.y));
+      cv::circle(*image, center, 3, cv::Scalar(0, 0, 255), -1, cv::LINE_AA);
+    }
+  }
+
+  // Read a corrected pick-square LabelMe JSON and show the corrected centers on
+  // the recognition preview WITHOUT touching the CSV, so the operator can review
+  // before deciding whether to write back.
+  http::HttpResponse HandleReviewPickSquareResult(
+      const http::HttpRequest& request) {
+    fs::path json_path;
+    std::string error;
+    if (!ResolveManualDraftJson(Param(request, "json_path", ""), &json_path,
+                                &error)) {
+      return JsonError(400, error, "bad_labelme_path");
+    }
+
+    std::map<std::string, cv::Point2d> centers;
+    std::vector<std::string> warnings;
+    if (!ParsePickSquareCorrections(json_path, &centers, &warnings, &error)) {
+      return JsonError(400, error, "labelme_parse_failed");
+    }
+
+    cv::Mat preview;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      if (!latest_frame_.empty()) {
+        preview = latest_frame_.clone();
+      }
+    }
+    if (!preview.empty()) {
+      DrawPickSquareCorrections(centers, &preview);
+      std::lock_guard<std::mutex> lock(mutex_);
+      latest_debug_ = preview.clone();
+      latest_pick_preview_ = preview.clone();
+    }
+
+    const int expected_total =
+        ManualLabelmeExpectedTotal(json_path.string(),
+                                   static_cast<int>(centers.size()));
+    AddLog("manual", "info",
+           "reviewed pick-square LabelMe result " + json_path.string() +
+               " shapes=" + std::to_string(centers.size()) + "/" +
+               std::to_string(expected_total) + " (no CSV write)");
+    std::ostringstream data;
+    data << "{\"target_count\":" << centers.size()
+         << ",\"expected_count\":" << expected_total
+         << ",\"warnings\":" << WarningsJson(warnings) << "}";
+    return JsonResponse(data.str(), "pick square LabelMe result reviewed");
+  }
+
+  // Load a corrected pick-square LabelMe JSON and write each shape's frame
+  // center back into the active pick session CSV by label.
+  http::HttpResponse HandleLoadPickSquareResult(
+      const http::HttpRequest& request) {
+    SessionPaths paths;
+    std::string error;
+    if (!CheckSession(CalibrationArea::kPick, Param(request, "session_id"),
+                      &paths, &error)) {
+      return JsonError(400, error, "bad_session");
+    }
+    fs::path json_path;
+    if (!ResolveManualDraftJson(Param(request, "json_path", ""), &json_path,
+                                &error)) {
+      return JsonError(400, error, "bad_labelme_path");
+    }
+
+    std::map<std::string, cv::Point2d> centers;
+    std::vector<std::string> warnings;
+    if (!ParsePickSquareCorrections(json_path, &centers, &warnings, &error)) {
+      return JsonError(400, error, "labelme_parse_failed");
+    }
+
+    int written = 0;
+    for (const auto& entry : centers) {
+      bool review = false;
+      if (!calibration::UpsertSourcePoint(
+              paths, entry.first, entry.second.x, entry.second.y, &review,
+              &error)) {
+        return JsonError(500, error, "upsert_failed");
+      }
+      ++written;
+    }
+
+    // Show the corrected centers on the recognition preview.
+    cv::Mat preview;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      if (!latest_frame_.empty()) {
+        preview = latest_frame_.clone();
+      }
+    }
+    if (!preview.empty()) {
+      DrawPickSquareCorrections(centers, &preview);
+      std::lock_guard<std::mutex> lock(mutex_);
+      latest_debug_ = preview.clone();
+      latest_pick_preview_ = preview.clone();
+    }
+
+    const int expected_total =
+        ManualLabelmeExpectedTotal(json_path.string(),
+                                   static_cast<int>(centers.size()));
+    AddLog("manual", "info",
+           "wrote pick-square LabelMe result " + json_path.string() +
+               " written=" + std::to_string(written) +
+               "/" + std::to_string(expected_total));
+    std::ostringstream data;
+    data << "{\"target_count\":" << written
+         << ",\"expected_count\":" << expected_total
+         << ",\"warnings\":" << WarningsJson(warnings) << "}";
+    return JsonResponse(data.str(), "pick square LabelMe result written back");
+  }
+
+  // Export an empty LabelMe JSON bound to the current frame so the operator can
+  // annotate the four tray corner holes as point shapes (TL/TR/BL/BR).
+  http::HttpResponse HandleExportTrayCorners(
+      const http::HttpRequest&) {
+    cv::Mat frame;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      if (!latest_frame_.empty()) {
+        frame = latest_frame_.clone();
+      }
+    }
+    if (frame.empty()) {
+      return JsonError(409, "当前没有可标注的取料帧", "no_image");
+    }
+    const fs::path root = ManualDraftRoot();
+    std::error_code ec;
+    fs::create_directories(root, ec);
+    if (ec) {
+      return JsonError(500, "创建 LabelMe 草稿目录失败: " + ec.message(),
+                       "mkdir_failed");
+    }
+    const std::string basename = "tray_corners_draft_" + NowStamp();
+    const std::string image_name = basename + ".png";
+    const fs::path image_path = root / image_name;
+    const fs::path json_path = root / (basename + ".json");
+    if (!cv::imwrite(image_path.string(), frame)) {
+      return JsonError(500, "保存 LabelMe 图片失败", "image_save_failed");
+    }
+    std::ostringstream out;
+    out << "{\n"
+        << "  \"version\": \"5.5.0\",\n"
+        << "  \"flags\": {},\n"
+        << "  \"shapes\": [],\n"
+        << "  \"imagePath\": " << Q(image_name) << ",\n"
+        << "  \"imageData\": null,\n"
+        << "  \"imageHeight\": " << frame.rows << ",\n"
+        << "  \"imageWidth\": " << frame.cols << ",\n"
+        << "  \"letbe_expected_total\": 4\n"
+        << "}\n";
+    std::ofstream json_output(json_path);
+    if (!json_output.is_open()) {
+      return JsonError(500, "保存 LabelMe JSON 失败", "json_save_failed");
+    }
+    json_output << out.str();
+    json_output.close();
+
+    AddLog("manual", "info",
+           "exported tray-corners draft " + json_path.string());
+    std::ostringstream data;
+    data << "{\"json_path\":" << Q(json_path.string()) << "}";
+    return JsonResponse(data.str(), "tray corners LabelMe draft exported");
+  }
+
+  // Parse the four TL/TR/BL/BR point shapes from a LabelMe JSON and persist
+  // them as the manual tray calibration in app.yaml (via runtime_config_writer).
+  http::HttpResponse HandleLoadTrayCorners(
+      const http::HttpRequest& request) {
+    fs::path json_path;
+    std::string error;
+    if (!ResolveManualDraftJson(Param(request, "json_path", ""), &json_path,
+                                &error)) {
+      return JsonError(400, error, "bad_labelme_path");
+    }
+
+    nlohmann::json root;
+    try {
+      std::ifstream input(json_path);
+      input >> root;
+    } catch (const std::exception& e) {
+      return JsonError(400, std::string("invalid LabelMe JSON: ") + e.what(),
+                       "labelme_parse_failed");
+    }
+    if (!root.is_object() || !root.contains("shapes") ||
+        !root["shapes"].is_array()) {
+      return JsonError(400, "LabelMe JSON missing shapes array",
+                       "labelme_parse_failed");
+    }
+
+    std::map<std::string, cv::Point2d> corners;
+    for (const nlohmann::json& shape : root["shapes"]) {
+      const std::string label = shape.value("label", std::string());
+      if (label != "TL" && label != "TR" && label != "BL" && label != "BR") {
+        continue;
+      }
+      if (!shape.contains("points") || !shape["points"].is_array() ||
+          shape["points"].empty()) {
+        continue;
+      }
+      const nlohmann::json& first = shape["points"][0];
+      if (!first.is_array() || first.size() < 2 || !first[0].is_number() ||
+          !first[1].is_number()) {
+        continue;
+      }
+      corners[label] =
+          cv::Point2d(first[0].get<double>(), first[1].get<double>());
+    }
+    if (corners.size() != 4) {
+      return JsonError(400, "需要 TL/TR/BL/BR 四个角点标注，当前 " +
+                                std::to_string(corners.size()),
+                       "incomplete_corners");
+    }
+
+    // Persist to app.yaml via the runtime config writer (adds the manual tray
+    // fields so planner_node picks them up on the next launch).
+    std::vector<runtime_config_writer::ConfigPatch> patches;
+    const auto add_bool = [&](const std::string& path, bool value) {
+      runtime_config_writer::ConfigPatch patch;
+      patch.path = path;
+      patch.value.type = runtime_config_writer::ValueType::kBool;
+      patch.value.bool_value = value;
+      patches.push_back(patch);
+    };
+    const auto add_point = [&](const std::string& path, const cv::Point2d& p) {
+      runtime_config_writer::ConfigPatch patch;
+      patch.path = path;
+      patch.value.type = runtime_config_writer::ValueType::kDoubleArray;
+      patch.value.double_array = {p.x, p.y};
+      patches.push_back(patch);
+    };
+    add_bool("execution/use_manual_tray_corners", true);
+    add_bool("execution/use_visual_tray", true);
+    add_point("execution/manual_tray_tl", corners["TL"]);
+    add_point("execution/manual_tray_tr", corners["TR"]);
+    add_point("execution/manual_tray_bl", corners["BL"]);
+    add_point("execution/manual_tray_br", corners["BR"]);
+
+    runtime_config_writer::ConfigWriteResult write_result;
+    if (!runtime_config_writer::WriteRuntimeConfig(app_config_path_, patches,
+                                                   "manual_tray", &write_result,
+                                                   &error)) {
+      return JsonError(500, error, "config_write_failed");
+    }
+
+    // Reflect the change in the in-memory config for this process too.
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      config_.execution.use_manual_tray_corners = true;
+      config_.execution.use_visual_tray = true;
+      config_.execution.manual_tray_tl = {corners["TL"].x, corners["TL"].y};
+      config_.execution.manual_tray_tr = {corners["TR"].x, corners["TR"].y};
+      config_.execution.manual_tray_bl = {corners["BL"].x, corners["BL"].y};
+      config_.execution.manual_tray_br = {corners["BR"].x, corners["BR"].y};
+    }
+
+    AddLog("manual", "info",
+           "loaded tray corners TL=" + std::to_string(corners["TL"].x) + "," +
+               std::to_string(corners["TL"].y) + " TR=" +
+               std::to_string(corners["TR"].x) + "," +
+               std::to_string(corners["TR"].y) + " BL=" +
+               std::to_string(corners["BL"].x) + "," +
+               std::to_string(corners["BL"].y) + " BR=" +
+               std::to_string(corners["BR"].x) + "," +
+               std::to_string(corners["BR"].y));
+    std::ostringstream data;
+    data << "{\"tl\":[" << corners["TL"].x << "," << corners["TL"].y << "]"
+         << ",\"tr\":[" << corners["TR"].x << "," << corners["TR"].y << "]"
+         << ",\"bl\":[" << corners["BL"].x << "," << corners["BL"].y << "]"
+         << ",\"br\":[" << corners["BR"].x << "," << corners["BR"].y << "]"
+         << ",\"backup_path\":" << Q(write_result.backup_path.string()) << "}";
+    return JsonResponse(data.str(), "manual tray corners saved");
   }
 
   bool StartProcess(ProcessInfo* process,
@@ -1315,8 +2367,23 @@ class CalibrationUiNode {
     options.max_count = options.expected_count;
     options.top_face_refine_enabled =
         ParseBoolParam(Param(request, "top_face_refine_enabled", "1"), true);
+    const std::string backend = Param(request, "top_face_backend", "hsv");
+    if (backend == "yolo") {
+      options.top_face_backend = calibration::PickTopFaceBackend::kYolo;
+    } else {
+      options.top_face_backend = calibration::PickTopFaceBackend::kHsv;
+    }
     options.fallback_to_rect =
         ParseBoolParam(Param(request, "fallback_to_rect", "0"), false);
+    options.yolo_model_path = Param(request, "yolo_model_path", "");
+    options.yolo_service_name =
+        Param(request, "yolo_service_name", "/letbe/yolo_top_face_refine");
+    options.yolo_imgsz = ParseInt(Param(request, "yolo_imgsz", "320")).value_or(320);
+    options.yolo_conf = ParseDouble(Param(request, "yolo_conf", "0.25")).value_or(0.25);
+    options.yolo_roi_expand_px =
+        ParseInt(Param(request, "yolo_roi_expand_px", "18")).value_or(18);
+    options.yolo_fallback_to_hsv =
+        ParseBoolParam(Param(request, "yolo_fallback_to_hsv", "1"), true);
     options.roi_expand = ParseInt(Param(request, "roi_expand", "10")).value_or(10);
     options.top_v_percentile =
         ParseDouble(Param(request, "top_v_percentile", "65")).value_or(65.0);
@@ -2527,6 +3594,9 @@ class CalibrationUiNode {
     if (path == "vision/code_decode_max_hamming_distance") return std::to_string(v.code_decode_max_hamming_distance);
     if (path == "vision/top_face_refine/enabled") return BoolJson(t.enabled);
     if (path == "vision/top_face_refine/required") return BoolJson(t.required);
+    if (path == "vision/top_face_refine/method") {
+      return Q(t.method == TopFaceRefineMethod::kYolo ? "yolo" : "hsv");
+    }
     if (path == "vision/top_face_refine/roi_expand_px") return std::to_string(t.roi_expand_px);
     if (path == "vision/top_face_refine/highlight_v_max") return std::to_string(t.highlight_v_max);
     if (path == "vision/top_face_refine/hist_h_bins") return std::to_string(t.hist_h_bins);
@@ -2553,6 +3623,12 @@ class CalibrationUiNode {
     if (path == "vision/top_face_refine/coded_shape_ratio_max") return NumJson(t.coded_shape_ratio_max);
     if (path == "vision/top_face_refine/line_area_ratio_min") return NumJson(t.line_area_ratio_min);
     if (path == "vision/top_face_refine/line_area_ratio_max") return NumJson(t.line_area_ratio_max);
+    if (path == "vision/top_face_refine/yolo/model_path") return Q(t.yolo.model_path);
+    if (path == "vision/top_face_refine/yolo/service_name") return Q(t.yolo.service_name);
+    if (path == "vision/top_face_refine/yolo/imgsz") return std::to_string(t.yolo.imgsz);
+    if (path == "vision/top_face_refine/yolo/conf") return NumJson(t.yolo.conf);
+    if (path == "vision/top_face_refine/yolo/roi_expand_px") return std::to_string(t.yolo.roi_expand_px);
+    if (path == "vision/top_face_refine/yolo/fallback_to_hsv") return BoolJson(t.yolo.fallback_to_hsv);
     if (path == "vision/expected_total_targets") return std::to_string(v.expected_total_targets);
     if (path == "vision/save_debug_images") return BoolJson(v.save_debug_images);
     if (path == "execution/standby_pose") return NumericVectorJson(e.standby_pose);
@@ -2561,6 +3637,8 @@ class CalibrationUiNode {
     if (path == "execution/prepare_mvtime") return NumJson(e.prepare_mvtime);
     if (path == "execution/prepare_mvradii") return NumJson(e.prepare_mvradii);
     if (path == "execution/use_visual_tray") return BoolJson(e.use_visual_tray);
+    if (path == "execution/use_manual_tray_corners")
+      return BoolJson(e.use_manual_tray_corners);
     if (path == "execution/task_entry_mode") return Q(e.task_entry_mode);
     if (path == "execution/advanced_expected_total") return std::to_string(e.advanced_expected_total);
     if (path == "execution/advanced_color_order") return StringVectorJson(e.advanced_color_order);
@@ -2661,6 +3739,13 @@ class CalibrationUiNode {
         {"内码识别", "vision/code_decode_max_hamming_distance", "最大汉明距离", "越大越宽松，过大可能误认。", {}},
         {"顶面精修总控", "vision/top_face_refine/enabled", "启用顶面精修", "正式必选/进阶运行必须开启；关闭时仅可保存或做视觉预检。", {}},
         {"顶面精修总控", "vision/top_face_refine/required", "精修结果必须有效", "正式必选/进阶运行必须开启；开启后精修失败会拒绝该候选。", {}},
+        {"顶面精修总控", "vision/top_face_refine/method", "顶面精修方式", "hsv 保留原调参路径；yolo 使用模型分割顶面，失败时可按配置回退 HSV。", {"hsv", "yolo"}},
+        {"YOLO 顶面精修", "vision/top_face_refine/yolo/model_path", "YOLO 模型路径", "重新训练后在这里换 best.pt 路径；method=yolo 时必须填写。", {}},
+        {"YOLO 顶面精修", "vision/top_face_refine/yolo/service_name", "YOLO 服务名", "默认 /letbe/yolo_top_face_refine。", {}},
+        {"YOLO 顶面精修", "vision/top_face_refine/yolo/imgsz", "YOLO imgsz", "推理尺寸，默认 320。", {}},
+        {"YOLO 顶面精修", "vision/top_face_refine/yolo/conf", "YOLO conf", "置信度阈值，范围 (0,1]。", {}},
+        {"YOLO 顶面精修", "vision/top_face_refine/yolo/roi_expand_px", "YOLO ROI 外扩像素", "只影响 YOLO ROI；HSV ROI 仍使用原 roi_expand_px。", {}},
+        {"YOLO 顶面精修", "vision/top_face_refine/yolo/fallback_to_hsv", "YOLO 失败回退 HSV", "开启后服务不可用/无 mask 时走 HSV；关闭后直接阻止候选。", {}},
         {"顶面 ROI 与直方图", "vision/top_face_refine/roi_expand_px", "ROI 外扩像素", "范围 0 到 4096；顶面被截断时增大，混入邻块时减小。", {}},
         {"顶面 ROI 与直方图", "vision/top_face_refine/highlight_v_max", "高光 V 上限", "1 到 255；降低可排除更亮的高光。", {}},
         {"顶面 ROI 与直方图", "vision/top_face_refine/hist_h_bins", "H 直方图分箱", "必须是 1 到 180 的整数。", {}},
@@ -2783,7 +3868,9 @@ class CalibrationUiNode {
       out << "]}";
     }
     out << "],\"placement_source\":{\"use_visual_tray\":"
-        << RunFieldValueJson("execution/use_visual_tray") << "},"
+        << RunFieldValueJson("execution/use_visual_tray")
+        << ",\"use_manual_tray_corners\":"
+        << RunFieldValueJson("execution/use_manual_tray_corners") << "},"
         << "\"safety_policy\":{\"automatic_cartesian_fallback\":true},"
         << "\"advanced_colors\":["
         << "{\"token\":\"RED\",\"label\":\"红\"},"
@@ -2896,6 +3983,18 @@ class CalibrationUiNode {
     const runtime_config_writer::ConfigValue& value = patch.value;
     if (path == "vision/top_face_refine/enabled") config->enabled = value.bool_value;
     else if (path == "vision/top_face_refine/required") config->required = value.bool_value;
+    else if (path == "vision/top_face_refine/method") {
+      if (value.string_value == "hsv") {
+        config->method = TopFaceRefineMethod::kHsv;
+      } else if (value.string_value == "yolo") {
+        config->method = TopFaceRefineMethod::kYolo;
+      } else {
+        if (error != nullptr) {
+          *error = "vision/top_face_refine/method must be hsv or yolo";
+        }
+        return false;
+      }
+    }
     else if (path == "vision/top_face_refine/roi_expand_px") config->roi_expand_px = value.int_value;
     else if (path == "vision/top_face_refine/highlight_v_max") config->highlight_v_max = value.int_value;
     else if (path == "vision/top_face_refine/hist_h_bins") config->hist_h_bins = value.int_value;
@@ -2922,6 +4021,12 @@ class CalibrationUiNode {
     else if (path == "vision/top_face_refine/coded_shape_ratio_max") config->coded_shape_ratio_max = value.double_value;
     else if (path == "vision/top_face_refine/line_area_ratio_min") config->line_area_ratio_min = value.double_value;
     else if (path == "vision/top_face_refine/line_area_ratio_max") config->line_area_ratio_max = value.double_value;
+    else if (path == "vision/top_face_refine/yolo/model_path") config->yolo.model_path = value.string_value;
+    else if (path == "vision/top_face_refine/yolo/service_name") config->yolo.service_name = value.string_value;
+    else if (path == "vision/top_face_refine/yolo/imgsz") config->yolo.imgsz = value.int_value;
+    else if (path == "vision/top_face_refine/yolo/conf") config->yolo.conf = value.double_value;
+    else if (path == "vision/top_face_refine/yolo/roi_expand_px") config->yolo.roi_expand_px = value.int_value;
+    else if (path == "vision/top_face_refine/yolo/fallback_to_hsv") config->yolo.fallback_to_hsv = value.bool_value;
     else {
       if (error != nullptr) {
         *error = "unsupported top-face config path: " + path;
@@ -3183,11 +4288,22 @@ class CalibrationUiNode {
     }
 
     std::map<std::string, std::string> form = request.form;
-    if (mode == "required" || mode == "vision_check") {
+    form.erase("manual_labelme_path");
+    fs::path manual_labelme_path;
+    if (mode == "manual_required" || mode == "manual_advanced") {
+      std::string path_error;
+      if (!ResolveManualDraftJson(Param(request, "manual_labelme_path", ""),
+                                  &manual_labelme_path, &path_error)) {
+        return JsonError(400, path_error, "bad_labelme_path");
+      }
+    }
+
+    if (mode == "required" || mode == "vision_check" ||
+        mode == "manual_required") {
       form["execution/task_entry_mode"] = "required";
       form["execution/advanced_expected_total"] = "0";
       form["execution/advanced_color_order"] = "";
-    } else if (mode == "advanced") {
+    } else if (mode == "advanced" || mode == "manual_advanced") {
       form["execution/task_entry_mode"] = "advanced";
       const auto total = ParseInt(form["execution/advanced_expected_total"]);
       if (!total.has_value() || *total < 1 || *total > 35) {
@@ -3218,7 +4334,7 @@ class CalibrationUiNode {
             << "app_config_path:=" << ShellQuote(app_config_path_) << " "
             << "wait_for_vision_window_confirm:=true "
             << "go_home_before_vision:=false ";
-    if (mode == "advanced") {
+    if (mode == "advanced" || mode == "manual_advanced") {
       command << "task_entry_mode:=advanced dry_run:=false "
               << "advanced_expected_total:="
               << form["execution/advanced_expected_total"] << " "
@@ -3228,6 +4344,10 @@ class CalibrationUiNode {
     } else {
       command << "task_entry_mode:=required "
               << "dry_run:=" << (mode == "vision_check" ? "true" : "false");
+    }
+    if (mode == "manual_required" || mode == "manual_advanced") {
+      command << " manual_labelme_path:="
+              << ShellQuote(manual_labelme_path.string());
     }
 
     if (!StartProcess(&runtime_, command.str(), &error)) {
@@ -3360,6 +4480,7 @@ class CalibrationUiNode {
   std::mutex run_config_transaction_mutex_;
   cv::Mat latest_frame_;
   cv::Mat latest_debug_;
+  cv::Mat latest_pick_preview_;
   std::uint64_t latest_frame_sequence_ = 0;
   ros::Time latest_frame_time_;
   ros::Time latest_pose_time_;

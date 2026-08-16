@@ -117,9 +117,24 @@ struct HeightModel2D {
   }
 };
 
+enum class TopFaceRefineMethod {
+  kHsv,
+  kYolo,
+};
+
+struct YoloTopFaceRefineConfig {
+  std::string model_path;
+  std::string service_name = "/letbe/yolo_top_face_refine";
+  int imgsz = 320;
+  double conf = 0.25;
+  int roi_expand_px = 18;
+  bool fallback_to_hsv = true;
+};
+
 struct TopFaceRefineConfig {
   bool enabled = true;
   bool required = true;
+  TopFaceRefineMethod method = TopFaceRefineMethod::kHsv;
   int roi_expand_px = 10;
   int highlight_v_max = 230;
   int hist_h_bins = 30;
@@ -146,6 +161,7 @@ struct TopFaceRefineConfig {
   double coded_shape_ratio_max = 1.80;
   double line_area_ratio_min = 0.45;
   double line_area_ratio_max = 1.05;
+  YoloTopFaceRefineConfig yolo;
 };
 
 bool ValidateTopFaceRefineConfig(const TopFaceRefineConfig& config,
@@ -286,6 +302,15 @@ struct CalibrationConfig {
 struct ExecutionConfig {
   bool dry_run = true;
   bool use_visual_tray = false;
+  // Manual tray fallback: when use_visual_tray is true and this flag is also
+  // true, the tray grid is built from four manually-annotated corner-hole
+  // pixels instead of DetectTrayGrid.  Mutually exclusive with automatic
+  // detection at the UI level.
+  bool use_manual_tray_corners = false;
+  std::array<double, 2> manual_tray_tl{0.0, 0.0};
+  std::array<double, 2> manual_tray_tr{0.0, 0.0};
+  std::array<double, 2> manual_tray_bl{0.0, 0.0};
+  std::array<double, 2> manual_tray_br{0.0, 0.0};
   bool execute_once = true;
   std::string task_entry_mode = "required";
   int advanced_expected_total = 0;
@@ -377,6 +402,27 @@ struct MoveServiceConfig {
   double move_mvradii = 20.0;
 };
 
+// RoboticsCalibrationConfig is the experimental full-robotics calibration
+// module.  It is OFF by default and never feeds the production pick/place
+// pipeline; its nodes and tools read it independently and write to a separate
+// output directory.
+struct RoboticsCalibrationConfig {
+  bool enabled = false;
+
+  struct PatternConfig {
+    std::string type = "asymmetric_circles";
+    int cols = 4;
+    int rows = 7;
+    // Physical circle-centre spacing in mm.  0 = unknown (detection only).
+    double spacing_mm = 0.0;
+  } pattern;
+
+  std::string image_topic = "/camera/color/image_rect_color";
+  std::string camera_info_topic = "/camera/color/camera_info";
+  std::string output_root = "/tmp/letbe_robotics_calib";
+  std::string result_path = "/tmp/letbe_robotics_calib/robotics_calibration_result.json";
+};
+
 struct AppConfig {
   CameraConfig camera;
   RobotConfig robot;
@@ -389,6 +435,7 @@ struct AppConfig {
   ExecutionConfig execution;
   std::vector<StepPlaceCompensation> required_step_place_compensation;
   MoveServiceConfig move_service;
+  RoboticsCalibrationConfig robotics_calibration;
 };
 
 // Validates the numeric fields exposed by the runtime configuration UI. LoadConfig

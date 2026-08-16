@@ -14,6 +14,11 @@ enum class PickTopFaceMethod {
   kAbsolute,
 };
 
+enum class PickTopFaceBackend {
+  kHsv,
+  kYolo,
+};
+
 struct PickExtractorOptions {
   std::string label_prefix = "p";
   int start_index = 1;
@@ -31,8 +36,15 @@ struct PickExtractorOptions {
   double row_tolerance_ratio = 0.80;
 
   bool top_face_refine_enabled = true;
+  PickTopFaceBackend top_face_backend = PickTopFaceBackend::kHsv;
   PickTopFaceMethod top_face_method = PickTopFaceMethod::kRelative;
   bool fallback_to_rect = false;
+  std::string yolo_model_path;
+  std::string yolo_service_name = "/letbe/yolo_top_face_refine";
+  int yolo_imgsz = 320;
+  double yolo_conf = 0.25;
+  int yolo_roi_expand_px = 18;
+  bool yolo_fallback_to_hsv = true;
   int roi_expand = 10;
   double top_v_percentile = 65.0;
   double top_v_offset = 5.0;
@@ -54,6 +66,10 @@ struct PickDetection {
   std::string label;
   cv::Point2d center;
   cv::Point2d formal_pick_point;
+  // Frame corners (4 points) of the coarse and top-face rectangles, so callers
+  // (e.g. the LabelMe draft exporter) can draw the detected square frame.
+  std::vector<cv::Point2f> coarse_corners;
+  std::vector<cv::Point2f> top_corners;
   double coarse_area = 0.0;
   double top_area = 0.0;
   double top_area_ratio = 0.0;

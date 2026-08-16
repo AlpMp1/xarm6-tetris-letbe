@@ -43,11 +43,23 @@ class VisionPipeline {
 
   bool Initialize(std::string* error);
   bool Process(const cv::Mat& frame, VisionResult* result, std::string* error) const;
+  bool ProcessDetectionsOnly(const cv::Mat& frame,
+                             VisionResult* result,
+                             std::string* error) const;
+  bool CompleteRequiredPlanning(VisionResult* result, std::string* error) const;
   bool ProcessAdvanced(const cv::Mat& frame,
                        int expected_total_targets,
                        const std::vector<PieceColor>& color_order,
                        VisionResult* result,
                        std::string* error) const;
+  // Run the advanced placement/command half after targets have been supplied,
+  // either by ProcessAdvanced or by a manual LabelMe override.  The advanced
+  // entry point lets the planner combine an expected total and a color order
+  // with a manual correction set, mirroring CompleteRequiredPlanning.
+  bool CompleteAdvancedPlanning(VisionResult* result,
+                                int expected_total_targets,
+                                const std::vector<PieceColor>& color_order,
+                                std::string* error) const;
 
   // The kmeans stage is kept because the original project depended on it heavily,
   // but it is now implemented in-process instead of shelling out to Python.

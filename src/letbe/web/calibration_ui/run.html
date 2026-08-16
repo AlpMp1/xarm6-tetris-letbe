@@ -83,6 +83,39 @@
         </div>
       </div>
 
+      <section class="panel labelme-draft-panel">
+        <div class="param-head">
+          <div>
+            <h2>人工修正：LabelMe 草稿</h2>
+            <div class="hint">不需要先点视觉预检。必选草稿固定按 35 块判断；进阶草稿按已填的目标数量判断视觉门，导出前需先填进阶目标数量和摆放顺序。在 LabelMe 保存后，回到这里读取修正结果并开始必选/进阶任务。</div>
+          </div>
+          <div class="button-row">
+            <button id="exportLabelmeDraft" type="button" class="primary">导出必选任务草稿</button>
+            <button id="exportLabelmeAdvancedDraft" type="button" disabled>导出进阶任务草稿</button>
+            <button id="openLabelmeDraft" type="button" disabled>打开 LabelMe</button>
+            <button id="loadLabelmeResult" type="button" disabled>读取修改结果</button>
+            <button id="startManualRequired" type="button" disabled>使用修正结果开始必选任务</button>
+            <button id="startManualAdvanced" type="button" disabled>使用修正结果开始进阶任务</button>
+          </div>
+        </div>
+        <div class="labelme-flow">
+          <div class="path-card">
+            <div class="path-title">导出状态</div>
+            <div id="labelmeDraftStatus" class="hint">尚未导出。点击导出会使用当前实时去畸变图生成草稿。</div>
+          </div>
+          <div class="path-card">
+            <div class="path-title">LabelMe 命令</div>
+            <code id="labelmeDraftCommand" class="command-line">-</code>
+          </div>
+          <div class="path-card">
+            <div class="path-title">修改结果</div>
+            <div id="labelmeResultStatus" class="hint">尚未读取。请在 LabelMe 中 Ctrl+S 保存后再读取。</div>
+          </div>
+          <div class="hint">打开后：框偏就拖动现有 polygon 点；漏检就新建 polygon，label 填 RED / YELLOW / GREEN / BLUE / ORANGE / PURPLE / BROWN。保存后 JSON 与 PNG 在同一目录。
+          <br>精度提示：导出的 polygon 已经是视觉精修后的真实顶面轮廓，抓点/朝向都按它计算；尽量保留并只改颜色、微调顶点。若必须重画，请沿真实边沿多打几个点、保留凹口，比只画 4 个角点更准。</div>
+        </div>
+      </section>
+
       <section class="panel run-actions">
         <div class="placement-source-card">
           <div>
@@ -90,7 +123,12 @@
             <label class="switch-row">
               <input id="useVisualTray" type="checkbox"
                      data-path="execution/use_visual_tray" data-type="bool">
-              使用视觉识别托盘
+              使用视觉识别托盘（自动）
+            </label>
+            <label class="switch-row">
+              <input id="useManualTrayCorners" type="checkbox"
+                     data-path="execution/use_manual_tray_corners" data-type="bool">
+              使用手动四角标定（备选）
             </label>
           </div>
           <div>
@@ -150,6 +188,6 @@
     </section>
   </main>
 
-  <script src="/run.js"></script>
+  <script src="/run.js?v=labelme-correction-20260814"></script>
 </body>
 </html>

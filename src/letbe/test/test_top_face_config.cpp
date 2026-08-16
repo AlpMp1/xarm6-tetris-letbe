@@ -28,6 +28,29 @@ TEST(TopFaceConfigTest, DefaultConfigIsValid) {
   TopFaceRefineConfig config;
   std::string error;
   EXPECT_TRUE(ValidateTopFaceRefineConfig(config, &error)) << error;
+  EXPECT_EQ(config.method, TopFaceRefineMethod::kHsv);
+  EXPECT_EQ(config.yolo.service_name, "/letbe/yolo_top_face_refine");
+}
+
+TEST(TopFaceConfigTest, AllowsYoloWhenModelAndServiceAreConfigured) {
+  TopFaceRefineConfig config;
+  config.method = TopFaceRefineMethod::kYolo;
+  config.yolo.model_path = "/tmp/top-face.pt";
+  config.yolo.service_name = "/letbe/yolo_top_face_refine";
+  config.yolo.imgsz = 320;
+  config.yolo.conf = 0.25;
+  config.yolo.roi_expand_px = 18;
+  std::string error;
+  EXPECT_TRUE(ValidateTopFaceRefineConfig(config, &error)) << error;
+}
+
+TEST(TopFaceConfigTest, RejectsYoloWithoutModelPath) {
+  TopFaceRefineConfig config;
+  config.method = TopFaceRefineMethod::kYolo;
+  config.yolo.model_path.clear();
+  std::string error;
+  EXPECT_FALSE(ValidateTopFaceRefineConfig(config, &error));
+  EXPECT_NE(error.find("model_path"), std::string::npos);
 }
 
 TEST(TopFaceConfigTest, RejectsEvenMorphologyKernel) {

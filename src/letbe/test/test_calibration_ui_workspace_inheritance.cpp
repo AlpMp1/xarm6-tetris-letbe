@@ -42,6 +42,23 @@ TEST(CalibrationUiWorkspaceInheritance, WorkspaceArgumentDefaultsEmpty) {
   EXPECT_EQ(launch.find("default=\"/home/"), std::string::npos);
 }
 
+TEST(CalibrationUiWorkspaceInheritance,
+     LabelmeDraftJsonKeepsValidCommaSeparatedTail) {
+  // LabelMe drafts are hand-serialized into JSON.  A missing comma anywhere in
+  // the tail (imagePath/imageData/imageHeight/imageWidth/letbe_expected_total)
+  // corrupts every draft that LabelMe then refuses to open.  Guard the literal
+  // comma on the imageWidth line so a future edit that shifts the tail fields
+  // cannot silently break the JSON again.
+  const std::string source = ReadFile(LETBE_CALIBRATION_UI_SOURCE_PATH);
+  ASSERT_FALSE(source.empty());
+  EXPECT_NE(source.find("result.working_image.cols << \",\\n\""),
+            std::string::npos)
+      << "imageWidth line must keep its trailing comma before "
+         "letbe_expected_total";
+  EXPECT_NE(source.find("\\\"letbe_expected_total\\\""),
+            std::string::npos);
+}
+
 }  // namespace
 }  // namespace letbe
 

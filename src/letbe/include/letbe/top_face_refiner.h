@@ -17,6 +17,11 @@ class TopFaceRefiner {
                            PieceColor color) const;
 
  private:
+  TopFaceRefinement RefineWithYolo(const cv::Mat& source_image,
+                                   const cv::Mat& binary_mask,
+                                   const cv::RotatedRect& coarse_rect,
+                                   PieceColor color) const;
+
   VisionConfig config_;
 };
 

@@ -8,6 +8,12 @@ const runApp = {
   config: null,
   advancedOrder: [],
   advancedColors: [],
+  labelmeDraft: null,
+  labelmeResult: null,
+  manual: {
+    annotations: [],
+    activePoints: [],
+  },
   safetyPolicy: { automatic_cartesian_fallback: true },
 };
 
@@ -33,6 +39,96 @@ const colorClass = {
   BLUE: "blue",
   ORANGE: "orange",
 };
+
+const manualColorStroke = Object.freeze({
+  RED: "#ef4444",
+  YELLOW: "#eab308",
+  GREEN: "#22c55e",
+  BLUE: "#3b82f6",
+  ORANGE: "#f97316",
+  PURPLE: "#a855f7",
+  BROWN: "#92400e",
+});
+
+function manualPolygonGeometry(points) {
+  if (!Array.isArray(points) || points.length < 3) {
+    throw new Error("顶面 polygon 至少需要 3 个点");
+  }
+  let twiceArea = 0;
+  let cx = 0;
+  let cy = 0;
+  for (let i = 0; i < points.length; ++i) {
+    const a = points[i];
+    const b = points[(i + 1) % points.length];
+    const cross = a.x * b.y - b.x * a.y;
+    twiceArea += cross;
+    cx += (a.x + b.x) * cross;
+    cy += (a.y + b.y) * cross;
+  }
+  const signedArea = twiceArea / 2;
+  if (Math.abs(twiceArea) > 1e-9) {
+    cx /= 3 * twiceArea;
+    cy /= 3 * twiceArea;
+  } else {
+    cx = points.reduce((sum, point) => sum + point.x, 0) / points.length;
+    cy = points.reduce((sum, point) => sum + point.y, 0) / points.length;
+  }
+
+  const meanX = points.reduce((sum, point) => sum + point.x, 0) / points.length;
+  const meanY = points.reduce((sum, point) => sum + point.y, 0) / points.length;
+  let sxx = 0;
+  let syy = 0;
+  let sxy = 0;
+  points.forEach((point) => {
+    const dx = point.x - meanX;
+    const dy = point.y - meanY;
+    sxx += dx * dx;
+    syy += dy * dy;
+    sxy += dx * dy;
+  });
+  let yaw = 0.5 * Math.atan2(2 * sxy, sxx - syy) * 180 / Math.PI;
+  while (yaw < 0) yaw += 180;
+  while (yaw >= 180) yaw -= 180;
+  return {
+    center_x: cx,
+    center_y: cy,
+    area_px: Math.abs(signedArea),
+    yaw_deg: yaw,
+  };
+}
+
+function buildManualLabelmePayload({
+  imageWidth,
+  imageHeight,
+  imagePath,
+  annotations,
+}) {
+  return {
+    version: "5.0.1",
+    flags: {},
+    shapes: (annotations || []).map((annotation) => ({
+      label: annotation.color,
+      points: annotation.points.map((point) => [
+        Number(point.x.toFixed(3)),
+        Number(point.y.toFixed(3)),
+      ]),
+      group_id: null,
+      description: "",
+      shape_type: "polygon",
+      flags: {},
+      mask: null,
+    })),
+    imagePath,
+    imageData: null,
+    imageHeight,
+    imageWidth,
+  };
+}
+
+function labelmeDraftCommand(draft) {
+  if (!draft || !draft.json_path) return "";
+  return `labelme ${draft.json_path}`;
+}
 
 function enc(params) {
   const body = new URLSearchParams();
@@ -248,17 +344,51 @@ function updateFormalRunAvailability() {
       ? "运行流程活动时不能并发回零"
       : robotReady ? "调用机械臂 go_home" : "机械臂尚未就绪";
   });
+  const advExport = $("exportLabelmeAdvancedDraft");
+  if (advExport) {
+    const total = Number($("advancedTotal") && $("advancedTotal").value || 0);
+    const orderOk = Array.isArray(runApp.advancedOrder)
+      && runApp.advancedOrder.length > 0;
+    const invalidTotal = !Number.isInteger(total) || total < 1 || total > 35;
+    const shouldDisable = runtimeRunning || !orderOk || invalidTotal;
+    advExport.disabled = !!shouldDisable;
+    advExport.title = runtimeRunning
+      ? "已有运行进程"
+      : !orderOk
+        ? "请先在进阶运行中填写颜色顺序"
+        : invalidTotal
+          ? "请先填写 1-35 的进阶目标数量"
+          : "";
+  }
   updateExecutionApprovalButton();
 }
 
 function renderPlacementSource() {
-  const enabled = $("useVisualTray").checked;
-  $("placementSourceState").textContent = enabled
-    ? "当前：视觉识别托盘"
-    : "当前：静态放置标定";
-  $("visualTrayWarning").hidden = !enabled;
-  $("useVisualTray").disabled = !!(
+  const manual = $("useManualTrayCorners").checked;
+  const visual = $("useVisualTray").checked;
+  $("placementSourceState").textContent = manual
+    ? "当前：手动四角标定"
+    : visual
+      ? "当前：视觉识别托盘（自动）"
+      : "当前：静态放置标定";
+  $("visualTrayWarning").hidden = !visual;
+  const locked = !!(
     runApp.runStatus && runApp.runStatus.runtime.running);
+  $("useVisualTray").disabled = locked;
+  $("useManualTrayCorners").disabled = locked;
+}
+
+// 联动：手动四角依赖视觉托盘（use_manual_tray_corners 只在 use_visual_tray
+// 为 true 时生效），勾选手动自动勾选视觉；取消视觉自动取消手动。
+function syncPlacementSource() {
+  const manual = $("useManualTrayCorners");
+  const visual = $("useVisualTray");
+  if (manual.checked && !visual.checked) {
+    visual.checked = true;
+  } else if (!visual.checked && manual.checked) {
+    manual.checked = false;
+  }
+  renderPlacementSource();
 }
 
 function fieldValueToText(field) {
@@ -372,20 +502,21 @@ function renderAdvancedOrder() {
   root.innerHTML = "";
   if (!runApp.advancedOrder.length) {
     root.textContent = "颜色顺序为空";
-    return;
+  } else {
+    runApp.advancedOrder.forEach((token, index) => {
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = `order-chip ${colorClass[token] || ""}`;
+      chip.textContent = `${index + 1}. ${colorLabel(token)} ${token}`;
+      chip.title = "点击删除这个颜色";
+      chip.onclick = () => {
+        runApp.advancedOrder.splice(index, 1);
+        renderAdvancedOrder();
+      };
+      root.appendChild(chip);
+    });
   }
-  runApp.advancedOrder.forEach((token, index) => {
-    const chip = document.createElement("button");
-    chip.type = "button";
-    chip.className = `order-chip ${colorClass[token] || ""}`;
-    chip.textContent = `${index + 1}. ${colorLabel(token)} ${token}`;
-    chip.title = "点击删除这个颜色";
-    chip.onclick = () => {
-      runApp.advancedOrder.splice(index, 1);
-      renderAdvancedOrder();
-    };
-    root.appendChild(chip);
-  });
+  updateFormalRunAvailability();
 }
 
 async function loadRunConfig() {
@@ -395,6 +526,8 @@ async function loadRunConfig() {
   runApp.advancedColors = data.advanced_colors || [];
   $("useVisualTray").checked = !!(
     data.placement_source && data.placement_source.use_visual_tray);
+  $("useManualTrayCorners").checked = !!(
+    data.placement_source && data.placement_source.use_manual_tray_corners);
   renderPlacementSource();
   renderParams(data);
   const transfer = fieldInput("transfer_motion/enabled");
@@ -482,6 +615,31 @@ function validateRunParams(params, options = {}) {
     params, "vision/top_face_refine/roi_expand_px", "ROI 外扩像素");
   if (roiExpand < 0 || roiExpand > maxTopFaceRoiExpandPx) {
     throw new Error(`ROI 外扩像素（vision/top_face_refine/roi_expand_px）必须在 0 到 ${maxTopFaceRoiExpandPx} 之间`);
+  }
+  const topFaceMethod = String(params["vision/top_face_refine/method"] || "hsv").trim();
+  if (topFaceMethod !== "hsv" && topFaceMethod !== "yolo") {
+    throw new Error("顶面精修方式（vision/top_face_refine/method）必须是 hsv 或 yolo");
+  }
+  if (topFaceMethod === "yolo") {
+    const modelPath = String(params["vision/top_face_refine/yolo/model_path"] || "").trim();
+    if (!modelPath) {
+      throw new Error("YOLO 模型路径（vision/top_face_refine/yolo/model_path）不能为空");
+    }
+  }
+  const yoloImgSize = integerParam(
+    params, "vision/top_face_refine/yolo/imgsz", "YOLO imgsz");
+  if (yoloImgSize < 32 || yoloImgSize > 2048) {
+    throw new Error("YOLO imgsz（vision/top_face_refine/yolo/imgsz）必须在 32 到 2048 之间");
+  }
+  const yoloConf = numberParam(
+    params, "vision/top_face_refine/yolo/conf", "YOLO conf");
+  if (yoloConf <= 0 || yoloConf > 1) {
+    throw new Error("YOLO conf（vision/top_face_refine/yolo/conf）必须在 (0,1] 范围内");
+  }
+  const yoloRoiExpand = integerParam(
+    params, "vision/top_face_refine/yolo/roi_expand_px", "YOLO ROI 外扩像素");
+  if (yoloRoiExpand < 0 || yoloRoiExpand > maxTopFaceRoiExpandPx) {
+    throw new Error(`YOLO ROI 外扩像素（vision/top_face_refine/yolo/roi_expand_px）必须在 0 到 ${maxTopFaceRoiExpandPx} 之间`);
   }
 
   const boundedIntegers = [
@@ -648,8 +806,361 @@ function refreshImages() {
   $("debugImage").src = `/api/image/debug.jpg?t=${t}`;
 }
 
+function manualDisplayMapping() {
+  const image = $("manualImage");
+  const canvas = $("manualOverlay");
+  const rect = canvas.getBoundingClientRect();
+  const imageWidth = image.naturalWidth || 0;
+  const imageHeight = image.naturalHeight || 0;
+  if (imageWidth <= 0 || imageHeight <= 0 || rect.width <= 0 || rect.height <= 0) {
+    return null;
+  }
+  const scale = Math.min(rect.width / imageWidth, rect.height / imageHeight);
+  const drawnWidth = imageWidth * scale;
+  const drawnHeight = imageHeight * scale;
+  return {
+    imageWidth,
+    imageHeight,
+    scale,
+    offsetX: (rect.width - drawnWidth) / 2,
+    offsetY: (rect.height - drawnHeight) / 2,
+  };
+}
+
+function manualImageToCanvas(point, mapping) {
+  return {
+    x: mapping.offsetX + point.x * mapping.scale,
+    y: mapping.offsetY + point.y * mapping.scale,
+  };
+}
+
+function manualCanvasToImage(event) {
+  const canvas = $("manualOverlay");
+  const rect = canvas.getBoundingClientRect();
+  const mapping = manualDisplayMapping();
+  if (!mapping) return null;
+  const x = (event.clientX - rect.left - mapping.offsetX) / mapping.scale;
+  const y = (event.clientY - rect.top - mapping.offsetY) / mapping.scale;
+  if (x < 0 || y < 0 || x > mapping.imageWidth || y > mapping.imageHeight) {
+    return null;
+  }
+  return { x, y };
+}
+
+function resizeManualCanvas() {
+  const canvas = $("manualOverlay");
+  const rect = canvas.getBoundingClientRect();
+  const width = Math.max(1, Math.round(rect.width));
+  const height = Math.max(1, Math.round(rect.height));
+  if (canvas.width !== width || canvas.height !== height) {
+    canvas.width = width;
+    canvas.height = height;
+  }
+}
+
+function drawManualPolygon(ctx, points, color, closed) {
+  const mapping = manualDisplayMapping();
+  if (!mapping || !points.length) return;
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  points.forEach((point, index) => {
+    const canvasPoint = manualImageToCanvas(point, mapping);
+    if (index === 0) {
+      ctx.moveTo(canvasPoint.x, canvasPoint.y);
+    } else {
+      ctx.lineTo(canvasPoint.x, canvasPoint.y);
+    }
+  });
+  if (closed) ctx.closePath();
+  ctx.stroke();
+  points.forEach((point) => {
+    const canvasPoint = manualImageToCanvas(point, mapping);
+    ctx.beginPath();
+    ctx.arc(canvasPoint.x, canvasPoint.y, 4, 0, Math.PI * 2);
+    ctx.fill();
+  });
+  if (closed && points.length >= 3) {
+    const geometry = manualPolygonGeometry(points);
+    const center = manualImageToCanvas(
+      { x: geometry.center_x, y: geometry.center_y }, mapping);
+    ctx.beginPath();
+    ctx.arc(center.x, center.y, 5, 0, Math.PI * 2);
+    ctx.fillStyle = "#ffffff";
+    ctx.fill();
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function renderManualAnnotations() {
+  resizeManualCanvas();
+  const canvas = $("manualOverlay");
+  const ctx = canvas.getContext("2d");
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  runApp.manual.annotations.forEach((annotation) => {
+    drawManualPolygon(
+      ctx,
+      annotation.points,
+      manualColorStroke[annotation.color] || "#22c55e",
+      true);
+  });
+  drawManualPolygon(ctx, runApp.manual.activePoints, "#ffffff", false);
+
+  $("manualActiveInfo").textContent =
+    `当前 polygon：${runApp.manual.activePoints.length} 点`;
+  if (!runApp.manual.annotations.length) {
+    $("manualSummary").textContent = "尚无人工标注";
+    return;
+  }
+  $("manualSummary").textContent = runApp.manual.annotations.map((annotation, index) => {
+    const g = annotation.geometry;
+    return `${index + 1}. ${annotation.color} points=${annotation.points.length} `
+      + `center=(${g.center_x.toFixed(1)}, ${g.center_y.toFixed(1)}) `
+      + `yaw=${g.yaw_deg.toFixed(1)}° area=${g.area_px.toFixed(0)}px`;
+  }).join("\n");
+}
+
+function syncManualImageToLatest() {
+  const live = $("liveImage");
+  const manual = $("manualImage");
+  if (!live || !manual) return;
+  manual.src = live.src || `/api/image/latest.jpg?t=${Date.now()}`;
+}
+
+function finishManualPolygon() {
+  const points = runApp.manual.activePoints.slice();
+  if (points.length < 3) {
+    throw new Error("当前顶面至少需要 3 个点");
+  }
+  const color = $("manualColor").value;
+  runApp.manual.annotations.push({
+    color,
+    points,
+    geometry: manualPolygonGeometry(points),
+  });
+  runApp.manual.activePoints = [];
+  renderManualAnnotations();
+}
+
+async function saveManualAnnotations() {
+  if (!runApp.manual.annotations.length) {
+    throw new Error("没有人工标注可保存");
+  }
+  const image = $("manualImage");
+  const imageWidth = image.naturalWidth;
+  const imageHeight = image.naturalHeight;
+  if (!imageWidth || !imageHeight) {
+    throw new Error("人工标注图像尚未加载");
+  }
+  const basename = `manual_${Date.now()}`;
+  const payload = buildManualLabelmePayload({
+    imageWidth,
+    imageHeight,
+    imagePath: `${basename}.png`,
+    annotations: runApp.manual.annotations,
+  });
+  const data = await post("/api/manual-annotations/save", {
+    basename,
+    labelme_json: JSON.stringify(payload),
+  });
+  toast(`人工标注已保存：${data.json_path}`);
+}
+
+function bindManualAnnotation() {
+  const canvas = $("manualOverlay");
+  const image = $("manualImage");
+  if (!canvas || !image) return;
+  image.onload = renderManualAnnotations;
+  canvas.onclick = (event) => {
+    const point = manualCanvasToImage(event);
+    if (!point) return;
+    runApp.manual.activePoints.push(point);
+    renderManualAnnotations();
+  };
+  $("manualUseLatestImage").onclick = () => {
+    syncManualImageToLatest();
+    toast("人工编辑图已同步到当前实时图");
+  };
+  $("manualFinishPolygon").onclick = () => safeAction(async () => {
+    finishManualPolygon();
+    toast("已添加一个人工顶面");
+  });
+  $("manualUndoPoint").onclick = () => {
+    runApp.manual.activePoints.pop();
+    renderManualAnnotations();
+  };
+  $("manualDeleteLast").onclick = () => {
+    runApp.manual.annotations.pop();
+    renderManualAnnotations();
+  };
+  $("manualClear").onclick = () => {
+    runApp.manual.annotations = [];
+    runApp.manual.activePoints = [];
+    renderManualAnnotations();
+  };
+  $("manualSave").onclick = () => safeAction(saveManualAnnotations);
+  window.addEventListener("resize", renderManualAnnotations);
+}
+
+function renderLabelmeDraft() {
+  const status = $("labelmeDraftStatus");
+  const command = $("labelmeDraftCommand");
+  const open = $("openLabelmeDraft");
+  const load = $("loadLabelmeResult");
+  const start = $("startManualRequired");
+  const resultStatus = $("labelmeResultStatus");
+  if (!status || !command || !open) return;
+  const draft = runApp.labelmeDraft;
+  if (!draft) {
+    status.textContent = "尚未导出。点击导出会使用当前实时去畸变图生成草稿。";
+    command.textContent = "-";
+    open.disabled = true;
+    if (load) load.disabled = true;
+    if (start) start.disabled = true;
+    if (resultStatus) resultStatus.textContent = "尚未读取。请在 LabelMe 中 Ctrl+S 保存后再读取。";
+    return;
+  }
+  const gate = draft.gate_ready
+    ? "视觉门通过"
+    : `视觉门未通过：${draft.gate_reason || "-"}`;
+  status.textContent = `已导出 ${draft.target_count}/${draft.expected_count} 个草稿框；${gate}\nclean: ${draft.image_path}\ndebug: ${draft.debug_path}\njson: ${draft.json_path}`;
+  command.textContent = labelmeDraftCommand(draft);
+  open.disabled = false;
+  if (load) load.disabled = false;
+  renderLabelmeResult();
+}
+
+function labelmeCountsText(counts) {
+  if (!counts) return "-";
+  return ["YELLOW", "PURPLE", "GREEN", "BLUE", "ORANGE", "BROWN", "RED"]
+    .map((color) => `${color}=${counts[color] || 0}`)
+    .join(", ");
+}
+
+function renderLabelmeResult() {
+  const status = $("labelmeResultStatus");
+  const startRequired = $("startManualRequired");
+  const startAdvanced = $("startManualAdvanced");
+  if (!status || !startRequired) return;
+  const result = runApp.labelmeResult;
+  if (!result) {
+    status.textContent = "尚未读取。请在 LabelMe 中 Ctrl+S 保存后再读取。";
+    startRequired.disabled = true;
+    if (startAdvanced) startAdvanced.disabled = true;
+    return;
+  }
+  const warnings = result.warnings && result.warnings.length
+    ? `\n警告：${result.warnings.join("; ")}`
+    : "";
+  status.textContent =
+    `已读取 ${result.target_count}/${result.expected_count} 个修正框；${labelmeCountsText(result.counts)}\n` +
+    `debug: ${result.debug_path}\njson: ${result.json_path}${warnings}`;
+  startRequired.disabled = false;
+  if (startAdvanced) startAdvanced.disabled = false;
+}
+
+async function runExportLabelmeDraft(
+  endpoint, buttonId, buttonLabel, statusText, params = {}) {
+  const button = $(buttonId);
+  const status = $("labelmeDraftStatus");
+  const command = $("labelmeDraftCommand");
+  const open = $("openLabelmeDraft");
+  if (button) {
+    button.disabled = true;
+    button.textContent = "正在导出…";
+  }
+  if (status) {
+    status.textContent = statusText;
+  }
+  if (command) command.textContent = "-";
+  if (open) open.disabled = true;
+  try {
+    const draft = await post(endpoint, params);
+    runApp.labelmeDraft = draft;
+    runApp.labelmeResult = null;
+    renderLabelmeDraft();
+    refreshImages();
+    toast(`LabelMe 草稿已导出：${draft.json_path}`);
+  } catch (error) {
+    if (status) {
+      status.textContent = `导出失败：${error.message || error}`;
+    }
+    throw error;
+  } finally {
+    if (button) {
+      button.disabled = false;
+      button.textContent = buttonLabel;
+    }
+  }
+}
+
+async function exportLabelmeDraft() {
+  await runExportLabelmeDraft(
+    "/api/manual-annotations/export-labelme-draft",
+    "exportLabelmeDraft",
+    "导出必选任务草稿",
+    "正在导出必选任务 LabelMe 草稿：正在读取当前去畸变图并运行正式视觉管线…");
+}
+
+async function exportLabelmeAdvancedDraft() {
+  validateAdvanced();
+  const total = $("advancedTotal").value;
+  const order = advancedCsv();
+  await runExportLabelmeDraft(
+    "/api/manual-annotations/export-labelme-draft-advanced",
+    "exportLabelmeAdvancedDraft",
+    "导出进阶任务草稿",
+    `正在导出进阶任务 LabelMe 草稿：将按目标数量 ${total} 判断视觉门…`,
+    { advanced_expected_total: total, advanced_color_order: order });
+}
+
+async function loadLabelmeResult() {
+  if (!runApp.labelmeDraft || !runApp.labelmeDraft.json_path) {
+    throw new Error("请先导出 LabelMe 草稿");
+  }
+  const button = $("loadLabelmeResult");
+  const status = $("labelmeResultStatus");
+  if (button) {
+    button.disabled = true;
+    button.textContent = "正在读取…";
+  }
+  if (status) {
+    status.textContent = "正在读取 LabelMe 保存后的 JSON 并生成修正版预览图…";
+  }
+  try {
+    const result = await post("/api/manual-annotations/load-labelme-result", {
+      json_path: runApp.labelmeDraft.json_path,
+    });
+    runApp.labelmeResult = result;
+    renderLabelmeResult();
+    refreshImages();
+    toast(`LabelMe 修改结果已读取：${result.target_count}/${result.expected_count}`);
+  } finally {
+    if (button) {
+      button.disabled = false;
+      button.textContent = "读取修改结果";
+    }
+  }
+}
+
+async function openLabelmeDraft() {
+  if (!runApp.labelmeDraft || !runApp.labelmeDraft.json_path) {
+    throw new Error("请先导出 LabelMe 草稿");
+  }
+  await post("/api/manual-annotations/open-labelme", {
+    json_path: runApp.labelmeDraft.json_path,
+  });
+  toast("已请求打开 LabelMe；如果没有弹出窗口，请在终端执行页面显示的 labelme 命令");
+}
+
 function bind() {
-  $("useVisualTray").addEventListener("change", renderPlacementSource);
+  bindManualAnnotation();
+  renderLabelmeDraft();
+  $("useVisualTray").addEventListener("change", syncPlacementSource);
+  $("useManualTrayCorners").addEventListener("change", syncPlacementSource);
   $("robotIp").addEventListener("input", () => {
     $("robotIp").dataset.userEdited = "1";
   });
@@ -713,6 +1224,11 @@ function bind() {
     await post("/api/run/execute");
     toast("已授权规划器开始执行");
   });
+  $("exportLabelmeDraft").onclick = () => safeAction(exportLabelmeDraft);
+  $("exportLabelmeAdvancedDraft").onclick =
+    () => safeAction(exportLabelmeAdvancedDraft);
+  $("openLabelmeDraft").onclick = () => safeAction(openLabelmeDraft);
+  $("loadLabelmeResult").onclick = () => safeAction(loadLabelmeResult);
 
   $("reloadConfig").onclick = () => safeAction(async () => {
     await loadRunConfig();
@@ -729,6 +1245,39 @@ function bind() {
       color_gain: params["camera/color_gain"],
     }, true);
     toast(`必选任务已启动，备份: ${data.backup_path}`);
+  });
+
+  $("startManualRequired").onclick = () => safeAction(async () => {
+    if (!runApp.labelmeResult || !runApp.labelmeResult.json_path) {
+      throw new Error("请先读取 LabelMe 修改结果");
+    }
+    const params = collectParams();
+    validateRunParams(params, { formalRun: true });
+    params.manual_labelme_path = runApp.labelmeResult.json_path;
+    const data = await post("/api/run/manual-required/start", params);
+    syncCameraInputs({
+      color_exposure: params["camera/color_exposure"],
+      color_gain: params["camera/color_gain"],
+    }, true);
+    toast(`人工修正必选任务已启动，备份: ${data.backup_path}`);
+  });
+
+  $("startManualAdvanced").onclick = () => safeAction(async () => {
+    if (!runApp.labelmeResult || !runApp.labelmeResult.json_path) {
+      throw new Error("请先读取 LabelMe 修改结果");
+    }
+    validateAdvanced();
+    const params = collectParams();
+    validateRunParams(params, { formalRun: true });
+    params.manual_labelme_path = runApp.labelmeResult.json_path;
+    params["execution/advanced_expected_total"] = $("advancedTotal").value;
+    params["execution/advanced_color_order"] = advancedCsv();
+    const data = await post("/api/run/manual-advanced/start", params);
+    syncCameraInputs({
+      color_exposure: params["camera/color_exposure"],
+      color_gain: params["camera/color_gain"],
+    }, true);
+    toast(`人工修正进阶任务已启动，备份: ${data.backup_path}`);
   });
 
   $("startAdvanced").onclick = () => safeAction(async () => {
@@ -772,6 +1321,7 @@ function bind() {
     runApp.advancedOrder = [];
     renderAdvancedOrder();
   };
+  $("advancedTotal").addEventListener("input", updateFormalRunAvailability);
 }
 
 window.addEventListener("DOMContentLoaded", async () => {
@@ -784,6 +1334,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   }
   await poll();
   refreshImages();
+  syncManualImageToLatest();
   setInterval(poll, 1000);
   setInterval(refreshImages, 1200);
 });
@@ -793,5 +1344,8 @@ if (typeof module !== "undefined" && module.exports) {
     executionApprovalRequired,
     effectiveExecutionApprovalRequired,
     executionApprovalView,
+    manualPolygonGeometry,
+    buildManualLabelmePayload,
+    labelmeDraftCommand,
   };
 }

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <map>
+#include <string>
 #include <vector>
 
 #include <opencv2/opencv.hpp>
@@ -10,6 +11,31 @@
 #include "letbe/types.h"
 
 namespace letbe {
+
+struct ManualTargetMetadata {
+  bool has_raw_status_code = false;
+  int raw_status_code = 0;
+  bool has_status_code = false;
+  int status_code = 0;
+  bool has_updown = false;
+  bool updown = false;
+  // Anchored rectangle angle (degrees) exported from the automatic refinement.
+  // The manual path reuses it so an untouched block keeps the exact automatic
+  // orientation instead of re-deriving a jittery minAreaRect angle.
+  bool has_rect_angle = false;
+  double rect_angle = 0.0;
+  // Exact automatic command anchors exported with a LabelMe draft.  When the
+  // polygon hash still matches, the manual path reuses these values so an
+  // untouched block is bit-for-bit equivalent to the automatic vision target.
+  bool has_pick_point = false;
+  cv::Point2d pick_point;
+  bool has_yaw_rad = false;
+  double yaw_rad = 0.0;
+  bool has_polygon_hash = false;
+  std::string polygon_hash;
+};
+
+std::string ManualTargetPolygonHash(const std::vector<cv::Point2d>& polygon);
 
 // TargetDetector turns a binary mask into semantic piece objects.
 //
@@ -32,6 +58,11 @@ class TargetDetector {
                                                    const cv::Mat& source_image,
                                                    cv::Mat* annotated,
                                                    cv::Mat* top_face_mask) const;
+  bool CreateManualTarget(const std::vector<cv::Point2d>& polygon,
+                          PieceColor color,
+                          const ManualTargetMetadata& metadata,
+                          Target* target,
+                          std::vector<std::string>* warnings = nullptr) const;
 
  private:
   // Build one Target from one contour.

@@ -13,6 +13,7 @@
   <depend>image_transport</depend>
   <depend>orbbec_camera</depend>
   <depend>roscpp</depend>
+  <depend>rospy</depend>
   <depend>roslib</depend>
   <depend>sensor_msgs</depend>
   <depend>std_msgs</depend>

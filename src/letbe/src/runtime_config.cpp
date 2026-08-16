@@ -653,6 +653,27 @@ bool ValidateTopFaceRefineConfig(const TopFaceRefineConfig& config,
     return false;
   };
 
+  if (config.method == TopFaceRefineMethod::kYolo &&
+      config.yolo.model_path.empty()) {
+    return fail("vision/top_face_refine/yolo/model_path must be set when method=yolo");
+  }
+  if (config.yolo.service_name.empty() ||
+      config.yolo.service_name.front() != '/') {
+    return fail("vision/top_face_refine/yolo/service_name must be an absolute ROS service name");
+  }
+  if (config.yolo.imgsz < 32 || config.yolo.imgsz > 2048) {
+    return fail("vision/top_face_refine/yolo/imgsz must be in 32..2048");
+  }
+  if (!std::isfinite(config.yolo.conf) || config.yolo.conf <= 0.0 ||
+      config.yolo.conf > 1.0) {
+    return fail("vision/top_face_refine/yolo/conf must be finite and in (0,1]");
+  }
+  if (config.yolo.roi_expand_px < 0 ||
+      config.yolo.roi_expand_px > kMaxTopFaceRoiExpandPx) {
+    return fail("vision/top_face_refine/yolo/roi_expand_px must be in 0.." +
+                std::to_string(kMaxTopFaceRoiExpandPx));
+  }
+
   if (config.roi_expand_px < 0 ||
       config.roi_expand_px > kMaxTopFaceRoiExpandPx) {
     return fail("vision/top_face_refine/roi_expand_px must be in 0.." +
@@ -1126,6 +1147,21 @@ bool LoadConfig(ros::NodeHandle& private_nh, AppConfig* config, std::string* err
                    top_face.enabled);
   private_nh.param(top_face_prefix + "required", top_face.required,
                    top_face.required);
+  std::string top_face_method = top_face.method == TopFaceRefineMethod::kYolo
+                                    ? "yolo"
+                                    : "hsv";
+  private_nh.param(top_face_prefix + "method", top_face_method,
+                   top_face_method);
+  if (top_face_method == "hsv") {
+    top_face.method = TopFaceRefineMethod::kHsv;
+  } else if (top_face_method == "yolo") {
+    top_face.method = TopFaceRefineMethod::kYolo;
+  } else {
+    if (error != nullptr) {
+      *error = "vision/top_face_refine/method must be hsv or yolo";
+    }
+    return false;
+  }
   private_nh.param(top_face_prefix + "roi_expand_px", top_face.roi_expand_px,
                    top_face.roi_expand_px);
   private_nh.param(top_face_prefix + "highlight_v_max", top_face.highlight_v_max,
@@ -1163,6 +1199,20 @@ bool LoadConfig(ros::NodeHandle& private_nh, AppConfig* config, std::string* err
   private_nh.param(top_face_prefix + "max_second_component_ratio",
                    top_face.max_second_component_ratio,
                    top_face.max_second_component_ratio);
+  private_nh.param(top_face_prefix + "yolo/model_path",
+                   top_face.yolo.model_path, top_face.yolo.model_path);
+  private_nh.param(top_face_prefix + "yolo/service_name",
+                   top_face.yolo.service_name, top_face.yolo.service_name);
+  private_nh.param(top_face_prefix + "yolo/imgsz", top_face.yolo.imgsz,
+                   top_face.yolo.imgsz);
+  private_nh.param(top_face_prefix + "yolo/conf", top_face.yolo.conf,
+                   top_face.yolo.conf);
+  private_nh.param(top_face_prefix + "yolo/roi_expand_px",
+                   top_face.yolo.roi_expand_px,
+                   top_face.yolo.roi_expand_px);
+  private_nh.param(top_face_prefix + "yolo/fallback_to_hsv",
+                   top_face.yolo.fallback_to_hsv,
+                   top_face.yolo.fallback_to_hsv);
   private_nh.param(top_face_prefix + "max_center_shift_short_side_ratio",
                    top_face.max_center_shift_short_side_ratio,
                    top_face.max_center_shift_short_side_ratio);
@@ -1429,6 +1479,25 @@ bool LoadConfig(ros::NodeHandle& private_nh, AppConfig* config, std::string* err
   private_nh.param("execution/use_visual_tray",
                    config->execution.use_visual_tray,
                    config->execution.use_visual_tray);
+  private_nh.param("execution/use_manual_tray_corners",
+                   config->execution.use_manual_tray_corners,
+                   config->execution.use_manual_tray_corners);
+  if (!ReadOptionalDoubleArray(private_nh, "execution/manual_tray_tl",
+                               &config->execution.manual_tray_tl, error)) {
+    return false;
+  }
+  if (!ReadOptionalDoubleArray(private_nh, "execution/manual_tray_tr",
+                               &config->execution.manual_tray_tr, error)) {
+    return false;
+  }
+  if (!ReadOptionalDoubleArray(private_nh, "execution/manual_tray_bl",
+                               &config->execution.manual_tray_bl, error)) {
+    return false;
+  }
+  if (!ReadOptionalDoubleArray(private_nh, "execution/manual_tray_br",
+                               &config->execution.manual_tray_br, error)) {
+    return false;
+  }
   if (!ValidateTopFaceRefineConfig(config->vision.top_face_refine, error)) {
     return false;
   }
@@ -1710,6 +1779,27 @@ bool LoadConfig(ros::NodeHandle& private_nh, AppConfig* config, std::string* err
                                &config->move_service.place_z_model, error)) {
     return false;
   }
+
+  // Robotics-calibration experiment (isolated, off by default).
+  RoboticsCalibrationConfig& robotics = config->robotics_calibration;
+  private_nh.param("robotics_calibration/enabled", robotics.enabled,
+                   robotics.enabled);
+  private_nh.param("robotics_calibration/pattern/type",
+                   robotics.pattern.type, robotics.pattern.type);
+  private_nh.param("robotics_calibration/pattern/cols",
+                   robotics.pattern.cols, robotics.pattern.cols);
+  private_nh.param("robotics_calibration/pattern/rows",
+                   robotics.pattern.rows, robotics.pattern.rows);
+  private_nh.param("robotics_calibration/pattern/spacing_mm",
+                   robotics.pattern.spacing_mm, robotics.pattern.spacing_mm);
+  private_nh.param("robotics_calibration/image_topic", robotics.image_topic,
+                   robotics.image_topic);
+  private_nh.param("robotics_calibration/camera_info_topic",
+                   robotics.camera_info_topic, robotics.camera_info_topic);
+  private_nh.param("robotics_calibration/output_root", robotics.output_root,
+                   robotics.output_root);
+  private_nh.param("robotics_calibration/result_path", robotics.result_path,
+                   robotics.result_path);
 
   return ValidateRuntimeConfig(*config, error);
 }

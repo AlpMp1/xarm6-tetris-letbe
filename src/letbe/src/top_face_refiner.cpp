@@ -9,6 +9,11 @@
 #include <vector>
 
 #include <opencv2/imgproc.hpp>
+#include <cv_bridge/cv_bridge.h>
+#include <ros/ros.h>
+#include <sensor_msgs/image_encodings.h>
+
+#include "letbe/RefineTopFace.h"
 
 namespace letbe {
 namespace {
@@ -203,6 +208,10 @@ const char* ToCString(TopFaceFailureCode code) {
       return "SHAPE_RATIO_INVALID";
     case TopFaceFailureCode::kCenterShiftInvalid:
       return "CENTER_SHIFT_INVALID";
+    case TopFaceFailureCode::kYoloServiceUnavailable:
+      return "YOLO_SERVICE_UNAVAILABLE";
+    case TopFaceFailureCode::kYoloMaskEmpty:
+      return "YOLO_MASK_EMPTY";
     case TopFaceFailureCode::kCodeDecodeFailed:
       return "CODE_DECODE_FAILED";
     case TopFaceFailureCode::kCodeMismatch:
@@ -212,6 +221,231 @@ const char* ToCString(TopFaceFailureCode code) {
 }
 
 TopFaceRefiner::TopFaceRefiner(const VisionConfig& config) : config_(config) {}
+
+TopFaceRefinement TopFaceRefiner::RefineWithYolo(
+    const cv::Mat& source_image, const cv::Mat& binary_mask,
+    const cv::RotatedRect& coarse_rect, PieceColor color) const {
+  TopFaceRefinement result;
+  result.attempted = true;
+  const auto fail = [&](TopFaceFailureCode code, const std::string& detail) {
+    result.success = false;
+    result.failure_code = code;
+    result.failure_detail = detail;
+    return result;
+  };
+
+  cv::Rect requested_roi;
+  if (!ExpandedBoundingRect(coarse_rect,
+                            config_.top_face_refine.yolo.roi_expand_px,
+                            &requested_roi)) {
+    return fail(TopFaceFailureCode::kInvalidInput,
+                "expanded YOLO ROI exceeds OpenCV integer geometry limits");
+  }
+  const cv::Rect image_bounds(0, 0, source_image.cols, source_image.rows);
+  const cv::Rect clipped_roi = requested_roi & image_bounds;
+  result.roi = clipped_roi;
+  if (clipped_roi != requested_roi) {
+    return fail(TopFaceFailureCode::kRoiClipped,
+                "expanded YOLO coarse rectangle crosses the image boundary");
+  }
+
+  const cv::Mat coarse_mask =
+      BuildRotatedRectMask(result.roi.size(), coarse_rect, result.roi);
+  cv::Mat candidate_mask;
+  cv::bitwise_and(binary_mask(result.roi), coarse_mask, candidate_mask);
+  result.candidate_mask_roi = candidate_mask.clone();
+  result.candidate_pixels = cv::countNonZero(candidate_mask);
+  if (result.candidate_pixels <
+      config_.top_face_refine.min_candidate_pixels) {
+    return fail(TopFaceFailureCode::kCandidateTooSmall,
+                "YOLO candidate mask contains too few pixels");
+  }
+
+  const std::string& service_name =
+      config_.top_face_refine.yolo.service_name;
+  if (!ros::isInitialized() || !ros::service::exists(service_name, false)) {
+    return fail(TopFaceFailureCode::kYoloServiceUnavailable,
+                "YOLO top-face service is not available: " + service_name);
+  }
+
+  letbe::RefineTopFace service;
+  cv_bridge::CvImage image_message;
+  image_message.encoding = sensor_msgs::image_encodings::BGR8;
+  image_message.image = source_image(result.roi);
+  image_message.toImageMsg(service.request.image_roi);
+  cv_bridge::CvImage mask_message;
+  mask_message.encoding = sensor_msgs::image_encodings::MONO8;
+  mask_message.image = candidate_mask;
+  mask_message.toImageMsg(service.request.candidate_mask_roi);
+  service.request.coarse_width = coarse_rect.size.width;
+  service.request.coarse_height = coarse_rect.size.height;
+  service.request.coarse_angle_deg = coarse_rect.angle;
+  service.request.color = static_cast<int>(color);
+  service.request.model_path = config_.top_face_refine.yolo.model_path;
+  service.request.imgsz = config_.top_face_refine.yolo.imgsz;
+  service.request.conf = config_.top_face_refine.yolo.conf;
+
+  if (!ros::service::call(service_name, service)) {
+    return fail(TopFaceFailureCode::kYoloServiceUnavailable,
+                "YOLO top-face service call failed: " + service_name);
+  }
+  if (!service.response.success) {
+    return fail(TopFaceFailureCode::kYoloMaskEmpty,
+                service.response.error_code + ": " + service.response.message);
+  }
+
+  cv::Mat yolo_mask;
+  try {
+    yolo_mask = cv_bridge::toCvCopy(
+                    service.response.mask_roi,
+                    sensor_msgs::image_encodings::MONO8)
+                    ->image;
+  } catch (const cv_bridge::Exception& exception) {
+    return fail(TopFaceFailureCode::kYoloMaskEmpty, exception.what());
+  }
+  if (yolo_mask.empty() || yolo_mask.size() != candidate_mask.size()) {
+    return fail(TopFaceFailureCode::kYoloMaskEmpty,
+                "YOLO returned an empty or mismatched mask");
+  }
+  cv::threshold(yolo_mask, yolo_mask, 0, 255, cv::THRESH_BINARY);
+  cv::bitwise_and(yolo_mask, candidate_mask, yolo_mask);
+  result.hsv_mask_roi = yolo_mask.clone();
+  if (cv::countNonZero(yolo_mask) == 0) {
+    return fail(TopFaceFailureCode::kYoloMaskEmpty,
+                "YOLO mask has no overlap with the candidate region");
+  }
+
+  cv::Mat refined_mask = yolo_mask.clone();
+  ApplyMorphology(cv::MORPH_CLOSE, config_.top_face_refine.close_kernel,
+                  &refined_mask);
+  refined_mask = FillHoles(refined_mask);
+  ApplyMorphology(cv::MORPH_OPEN, config_.top_face_refine.open_kernel,
+                  &refined_mask);
+  cv::bitwise_and(refined_mask, candidate_mask, refined_mask);
+  result.refined_mask_roi = refined_mask.clone();
+  result.final_mask_pixels = cv::countNonZero(refined_mask);
+  if (result.final_mask_pixels == 0) {
+    return fail(TopFaceFailureCode::kYoloMaskEmpty,
+                "YOLO mask is empty after morphology");
+  }
+
+  cv::Mat labels;
+  cv::Mat stats;
+  cv::Mat centroids;
+  const int component_count = cv::connectedComponentsWithStats(
+      refined_mask, labels, stats, centroids, 8, CV_32S);
+  std::vector<std::pair<int, int>> components;
+  for (int label = 1; label < component_count; ++label) {
+    components.emplace_back(stats.at<int>(label, cv::CC_STAT_AREA), label);
+  }
+  std::sort(components.begin(), components.end(),
+            [](const std::pair<int, int>& lhs,
+               const std::pair<int, int>& rhs) {
+              if (lhs.first != rhs.first) {
+                return lhs.first > rhs.first;
+              }
+              return lhs.second < rhs.second;
+            });
+  if (components.empty()) {
+    return fail(TopFaceFailureCode::kYoloMaskEmpty,
+                "YOLO mask contains no foreground component");
+  }
+  result.largest_component_pixels = components.front().first;
+  if (components.size() > 1) {
+    result.second_component_pixels = components[1].first;
+  }
+  result.largest_component_ratio =
+      result.largest_component_pixels /
+      static_cast<double>(result.final_mask_pixels);
+  result.second_component_ratio =
+      result.second_component_pixels /
+      static_cast<double>(result.largest_component_pixels);
+  if (result.largest_component_ratio <
+          config_.top_face_refine.min_largest_component_ratio ||
+      result.second_component_ratio >
+          config_.top_face_refine.max_second_component_ratio) {
+    return fail(TopFaceFailureCode::kMultipleComponents,
+                "YOLO mask is not dominated by one connected component");
+  }
+
+  cv::Mat largest_component;
+  cv::compare(labels, components.front().second, largest_component,
+              cv::CMP_EQ);
+  result.refined_mask_roi = largest_component.clone();
+  std::vector<cv::Point> roi_points;
+  cv::findNonZero(largest_component, roi_points);
+  std::vector<cv::Point2f> image_points;
+  image_points.reserve(roi_points.size());
+  for (const cv::Point& point : roi_points) {
+    image_points.emplace_back(static_cast<float>(point.x + result.roi.x),
+                              static_cast<float>(point.y + result.roi.y));
+  }
+  if (color != PieceColor::ORANGE && color != PieceColor::RED) {
+    result.refined_rect =
+        BoundingRectAlignedToReference(image_points, coarse_rect);
+  } else {
+    result.refined_rect = cv::minAreaRect(image_points);
+  }
+
+  const double coarse_area =
+      std::max(1.0, static_cast<double>(coarse_rect.size.area()));
+  result.area_ratio = result.refined_rect.size.area() / coarse_area;
+  double area_min = config_.top_face_refine.coded_area_ratio_min;
+  double area_max = config_.top_face_refine.coded_area_ratio_max;
+  double shape_min = config_.top_face_refine.coded_shape_ratio_min;
+  double shape_max = config_.top_face_refine.coded_shape_ratio_max;
+  if (color == PieceColor::ORANGE) {
+    area_min = config_.top_face_refine.square_area_ratio_min;
+    area_max = config_.top_face_refine.square_area_ratio_max;
+    shape_min = config_.square_ratio_min;
+    shape_max = config_.square_ratio_max;
+  } else if (color == PieceColor::RED) {
+    area_min = config_.top_face_refine.line_area_ratio_min;
+    area_max = config_.top_face_refine.line_area_ratio_max;
+    shape_min = config_.line_ratio_min;
+    shape_max = config_.line_ratio_max;
+  }
+  if (result.area_ratio < area_min || result.area_ratio > area_max) {
+    return fail(TopFaceFailureCode::kAreaRatioInvalid,
+                "YOLO refined-to-coarse area ratio is outside the color profile");
+  }
+  const double refined_short_side =
+      std::min(result.refined_rect.size.width, result.refined_rect.size.height);
+  const double refined_long_side =
+      std::max(result.refined_rect.size.width, result.refined_rect.size.height);
+  if (refined_short_side <= 1e-6) {
+    return fail(TopFaceFailureCode::kShapeRatioInvalid,
+                "YOLO refined rectangle has an empty short side");
+  }
+  result.shape_ratio = refined_long_side / refined_short_side;
+  if (result.shape_ratio < shape_min || result.shape_ratio > shape_max) {
+    return fail(TopFaceFailureCode::kShapeRatioInvalid,
+                "YOLO refined rectangle shape ratio is outside the color profile");
+  }
+  const double short_side = std::max(
+      1.0, static_cast<double>(
+               std::min(coarse_rect.size.width, coarse_rect.size.height)));
+  result.center_shift_px =
+      cv::norm(result.refined_rect.center - coarse_rect.center);
+  result.center_shift_short_side_ratio = result.center_shift_px / short_side;
+  const cv::Point2f refined_center_roi(
+      result.refined_rect.center.x - static_cast<float>(result.roi.x),
+      result.refined_rect.center.y - static_cast<float>(result.roi.y));
+  if (!IsInsideDominantCandidateEnvelope(candidate_mask,
+                                         refined_center_roi)) {
+    return fail(TopFaceFailureCode::kCenterShiftInvalid,
+                "YOLO refined center lies outside the coarse candidate region");
+  }
+  if (result.center_shift_short_side_ratio >
+      config_.top_face_refine.max_center_shift_short_side_ratio) {
+    return fail(TopFaceFailureCode::kCenterShiftInvalid,
+                "YOLO refined center shifted too far from the coarse center");
+  }
+
+  result.success = true;
+  result.failure_code = TopFaceFailureCode::kNone;
+  return result;
+}
 
 TopFaceRefinement TopFaceRefiner::Refine(
     const cv::Mat& source_image, const cv::Mat& binary_mask,
@@ -241,6 +475,15 @@ TopFaceRefinement TopFaceRefiner::Refine(
     return fail(TopFaceFailureCode::kInvalidInput,
                 "expected matching CV_8UC3 image, CV_8UC1 mask, managed color, "
                 "and non-empty coarse rectangle");
+  }
+
+  if (config_.top_face_refine.method == TopFaceRefineMethod::kYolo) {
+    TopFaceRefinement yolo_result =
+        RefineWithYolo(source_image, binary_mask, coarse_rect, color);
+    if (yolo_result.success ||
+        !config_.top_face_refine.yolo.fallback_to_hsv) {
+      return yolo_result;
+    }
   }
 
   cv::Rect requested_roi;

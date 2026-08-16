@@ -17,8 +17,14 @@
   <arg name="task_entry_mode" default="required"/>
   <arg name="advanced_expected_total" default="0"/>
   <arg name="advanced_color_order" default="[]"/>
+  <arg name="manual_labelme_path" default=""/>
   <arg name="wait_for_vision_window_confirm" default="true"/>
   <arg name="go_home_before_vision" default="true"/>
+
+  <node pkg="letbe" type="yolo_top_face_service_node.py"
+        name="yolo_top_face_service_node" output="screen">
+    <rosparam command="load" file="$(arg app_config_path)"/>
+  </node>
 
   <node pkg="letbe" type="move_service_node" name="move_service_node" output="screen">
     <rosparam command="load" file="$(arg app_config_path)"/>
@@ -33,6 +39,7 @@
     <param name="execution/task_entry_mode" value="$(arg task_entry_mode)"/>
     <param name="execution/advanced_expected_total" value="$(arg advanced_expected_total)"/>
     <rosparam param="execution/advanced_color_order" subst_value="true">$(arg advanced_color_order)</rosparam>
+    <param name="execution/manual_labelme_path" value="$(arg manual_labelme_path)"/>
     <param name="execution/wait_for_vision_window_confirm" value="$(arg wait_for_vision_window_confirm)"/>
     <param name="execution/go_home_before_vision" value="$(arg go_home_before_vision)"/>
   </node>

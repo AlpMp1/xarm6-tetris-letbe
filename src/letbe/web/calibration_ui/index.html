@@ -78,15 +78,35 @@
           <label>起始编号 <input id="pickStartLabel" type="text" value="p01"></label>
           <label id="pickCountField">点数 <input id="pickCount" type="number" value="5" min="1" step="1"></label>
           <button id="saveCapture">保存当前帧</button>
+          <button id="previewPickSquares">看识别图</button>
+          <button id="exportPickSquareDraft">导出 square 草稿</button>
+          <button id="openPickLabelme" disabled>打开 LabelMe</button>
+          <button id="reviewPickSquareResult" disabled>读取修正（预览）</button>
+          <button id="writePickSquareResult" disabled>写回 CSV</button>
           <button id="fitPick">拟合取料</button>
           <button id="writePickConfig">写入取料矩阵</button>
         </div>
+        <div class="hint" id="pickSquareDraftStatus">
+          识别图只显示每块框 + 中心小红点。Square 人工修正：导出草稿 → LabelMe 拖动框 →「读取修正（预览）」看修正后中心点 → 确认后「写回 CSV」按编号覆盖中心点。
+        </div>
         <details class="hsv" id="squareHsvPanel" open>
-          <summary>HSV 顶面精修</summary>
+          <summary>顶面精修</summary>
           <div class="hsv-grid">
             <label><input id="topFaceEnabled" type="checkbox" checked> 启用</label>
+            <label>backend
+              <select id="topFaceBackend">
+                <option value="hsv">HSV</option>
+                <option value="yolo">YOLO</option>
+              </select>
+            </label>
             <label>fallback <input id="fallbackRect" type="checkbox"></label>
             <label>roi_expand <input id="roiExpand" type="number" value="10"></label>
+            <label>yolo_model <input id="pickYoloModelPath" type="text" placeholder="/path/to/best.pt"></label>
+            <label>yolo_service <input id="pickYoloServiceName" type="text" value="/letbe/yolo_top_face_refine"></label>
+            <label>yolo_imgsz <input id="pickYoloImgSize" type="number" value="320" min="32" max="2048" step="1"></label>
+            <label>yolo_conf <input id="pickYoloConf" type="number" value="0.25" min="0.01" max="1" step="0.01"></label>
+            <label>yolo_roi_expand <input id="pickYoloRoiExpand" type="number" value="18" min="0" step="1"></label>
+            <label>yolo_fallback_hsv <input id="pickYoloFallbackHsv" type="checkbox" checked></label>
             <label>v_percentile <input id="topVPercentile" type="number" value="65"></label>
             <label>v_offset <input id="topVOffset" type="number" value="5"></label>
             <label>s_min <input id="topSMin" type="number" value="20"></label>
@@ -139,6 +159,17 @@
               <button id="descendTrayVerify" disabled>下降验证</button>
             </div>
             <div class="hint">先到安全高度，确认后再下降；验证过程不会开启吸盘。</div>
+          </div>
+          <div class="place-card tray-verify-card">
+            <h2>手动托盘四角标定（备选）</h2>
+            <div class="hint">自动识别不稳时的备选：在 LabelMe 里用 Point 工具点四个角孔中心（标签 TL/TR/BL/BR），程序用四点外推 140 孔网格。</div>
+            <div class="button-row">
+              <button id="exportTrayCorners">导出角点草稿</button>
+              <button id="openTrayCornersLabelme" disabled>打开 LabelMe</button>
+              <button id="loadTrayCorners" disabled>读取四角标定</button>
+            </div>
+            <div id="trayCornersStatus" class="tray-verify-status">尚未标定</div>
+            <div class="hint">标签：TL=左上、TR=右上、BL=左下、BR=右下。网格坐标约定：(0,0)=右下、(0,9)=左下、(13,0)=右上、(13,9)=左上。读取后会自动写回配置并启用手动托盘标定。</div>
           </div>
         </div>
       </section>
