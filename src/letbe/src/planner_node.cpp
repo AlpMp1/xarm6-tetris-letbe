@@ -35,6 +35,7 @@
 #include "letbe/execution_approval_gate.h"
 #include "letbe/execution_route.h"
 #include "letbe/joint_transfer_candidates.h"
+#include "letbe/manual_labelme.h"
 #include "letbe/pick_place_waypoints.h"
 #include "letbe/run_attempt_latch.h"
 #include "letbe/runtime_config.h"
@@ -291,7 +292,16 @@ class PlannerNode {
       ROS_ERROR_STREAM("failed to load config: " << error);
       return false;
     }
+    pnh_.param("execution/manual_labelme_path", manual_labelme_path_,
+               std::string());
     ROS_INFO_STREAM("planner_node config: " << DescribeConfig(config_));
+    if (!manual_labelme_path_.empty()) {
+      ROS_WARN_STREAM("manual LabelMe correction enabled for "
+                      << (config_.execution.task_entry_mode == "advanced"
+                              ? "advanced"
+                              : "required")
+                      << " task: " << manual_labelme_path_);
+    }
     ROS_WARN_STREAM("placement coordinate source: "
                     << (config_.execution.use_visual_tray
                             ? "visual tray (strict, no static fallback)"
@@ -567,11 +577,48 @@ class PlannerNode {
     VisionResult result;
     std::string error;
     const ros::WallTime vision_start = ros::WallTime::now();
-    const bool process_ok = advanced_stage
-                                ? pipeline_->ProcessAdvanced(
-                                      cv_ptr->image, advanced_expected_total_,
-                                      advanced_color_order_, &result, &error)
-                                : pipeline_->Process(cv_ptr->image, &result, &error);
+    bool process_ok = false;
+    if (!manual_labelme_path_.empty()) {
+      process_ok =
+          pipeline_->ProcessDetectionsOnly(cv_ptr->image, &result, &error);
+      if (process_ok) {
+        ManualLabelmeResult manual_result;
+        if (!LoadManualLabelmeTargets(manual_labelme_path_, config_,
+                                      &manual_result, &error)) {
+          process_ok = false;
+        } else {
+          result.targets_by_color = manual_result.targets_by_color;
+          result.total_targets = manual_result.total_targets;
+          // When a manual LabelMe set is in use, every vision window must show
+          // only the final frames/pick points derived from the corrected
+          // polygons, not the automatic detections drawn by ProcessDetectionsOnly.
+          result.annotated = result.working_image.clone();
+          DrawManualLabelmeTargets(manual_result, &result.annotated);
+          ROS_INFO_STREAM_THROTTLE(
+              1.0, "using manual LabelMe targets: "
+                       << manual_labelme_path_ << ", stage="
+                       << (advanced_stage ? "advanced" : "required")
+                       << ", total=" << manual_result.total_targets
+                       << ", counts="
+                       << ManualLabelmeCountsSummary(manual_result)
+                       << " | orientation="
+                       << ManualLabelmeOrientationSummary(manual_result));
+          if (advanced_stage) {
+            process_ok = pipeline_->CompleteAdvancedPlanning(
+                &result, advanced_expected_total_, advanced_color_order_,
+                &error);
+          } else {
+            process_ok = pipeline_->CompleteRequiredPlanning(&result, &error);
+          }
+        }
+      }
+    } else if (advanced_stage) {
+      process_ok = pipeline_->ProcessAdvanced(
+          cv_ptr->image, advanced_expected_total_, advanced_color_order_,
+          &result, &error);
+    } else {
+      process_ok = pipeline_->Process(cv_ptr->image, &result, &error);
+    }
     const double vision_process_sec = SecondsSince(vision_start);
     if (!result.annotated.empty()) {
       annotated_pub_.publish(cv_bridge::CvImage(
@@ -1514,6 +1561,7 @@ class PlannerNode {
   PlannerStage stage_ = PlannerStage::kRequiredWaitVision;
   int advanced_expected_total_ = 0;
   std::vector<PieceColor> advanced_color_order_;
+  std::string manual_labelme_path_;
   std::atomic_bool running_{false};
   RunAttemptLatch run_attempt_latch_;
   ExecutionApprovalGate execution_approval_gate_;

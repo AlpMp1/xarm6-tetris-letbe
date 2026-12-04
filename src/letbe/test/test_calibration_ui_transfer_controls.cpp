@@ -52,6 +52,79 @@ TEST(CalibrationUiTransferControlsTest, RemovesUnwindAndSoftwareLimitUi) {
   EXPECT_EQ(script.find("j6_control/"), std::string::npos);
 }
 
+TEST(CalibrationUiTransferControlsTest, ExposesTopFaceBackendSelection) {
+  const std::string source = ReadFile(LETBE_UI_NODE_SOURCE_PATH);
+  const std::string run_script = ReadFile(LETBE_RUN_JS_PATH);
+  ExpectContains(source, "vision/top_face_refine/method");
+  ExpectContains(source, "vision/top_face_refine/yolo/model_path");
+  ExpectContains(source, "vision/top_face_refine/yolo/fallback_to_hsv");
+  ExpectContains(run_script, "vision/top_face_refine/method");
+  ExpectContains(source, "顶面精修方式");
+}
+
+TEST(CalibrationUiTransferControlsTest, ExposesManualAnnotationPreview) {
+  const std::string source = ReadFile(LETBE_UI_NODE_SOURCE_PATH);
+  const std::string html = ReadFile(LETBE_RUN_HTML_PATH);
+  const std::string script = ReadFile(LETBE_RUN_JS_PATH);
+  ExpectContains(source, "/api/manual-annotations/save");
+  ExpectContains(html, "人工修正：LabelMe 草稿");
+  EXPECT_EQ(html.find("id=\"manualOverlay\""), std::string::npos);
+  ExpectContains(script, "buildManualLabelmePayload");
+  ExpectContains(script, "manualPolygonGeometry");
+}
+
+TEST(CalibrationUiTransferControlsTest, ExposesLabelmeDraftExport) {
+  const std::string source = ReadFile(LETBE_UI_NODE_SOURCE_PATH);
+  const std::string html = ReadFile(LETBE_RUN_HTML_PATH);
+  const std::string script = ReadFile(LETBE_RUN_JS_PATH);
+  ExpectContains(source, "/api/manual-annotations/export-labelme-draft");
+  ExpectContains(source, "VisionPipeline pipeline(draft_config)");
+  ExpectContains(source, "pipeline.ProcessDetectionsOnly");
+  ExpectContains(source, "draft_config.vision.mirror_image = false");
+  EXPECT_EQ(source.find("视觉管线初始化失败"), std::string::npos);
+  ExpectContains(html, "id=\"exportLabelmeDraft\"");
+  ExpectContains(html, "打开 LabelMe");
+  ExpectContains(script, "labelmeDraftCommand");
+  ExpectContains(script, "/api/manual-annotations/export-labelme-draft");
+}
+
+TEST(CalibrationUiTransferControlsTest, PreventsStaleRunJavascriptCache) {
+  const std::string source = ReadFile(LETBE_UI_NODE_SOURCE_PATH);
+  const std::string html = ReadFile(LETBE_RUN_HTML_PATH);
+  ExpectContains(source, "Cache-Control");
+  ExpectContains(source, "no-store");
+  ExpectContains(html, "src=\"/run.js?v=");
+}
+
+TEST(CalibrationUiTransferControlsTest, LabelmeDraftExportShowsImmediateStatus) {
+  const std::string html = ReadFile(LETBE_RUN_HTML_PATH);
+  const std::string script = ReadFile(LETBE_RUN_JS_PATH);
+  ExpectContains(html, "id=\"labelmeDraftStatus\"");
+  ExpectContains(html, "type=\"button\" class=\"primary\">导出必选任务草稿");
+  ExpectContains(script, "正在导出必选任务 LabelMe 草稿");
+  ExpectContains(script, "导出失败：");
+}
+
+TEST(CalibrationUiTransferControlsTest, ExposesLabelmeCorrectionExecutionFlow) {
+  const std::string source = ReadFile(LETBE_UI_NODE_SOURCE_PATH);
+  const std::string html = ReadFile(LETBE_RUN_HTML_PATH);
+  const std::string script = ReadFile(LETBE_RUN_JS_PATH);
+  const std::string planner = ReadFile(LETBE_PLANNER_SOURCE_PATH);
+  const std::string launch = ReadFile(LETBE_FULL_SYSTEM_LAUNCH_PATH);
+
+  ExpectContains(source, "/api/manual-annotations/load-labelme-result");
+  ExpectContains(source, "/api/run/manual-required/start");
+  ExpectContains(source, "manual_labelme_path:=");
+  ExpectContains(source, "form.erase(\"manual_labelme_path\")");
+  ExpectContains(html, "id=\"loadLabelmeResult\"");
+  ExpectContains(html, "id=\"startManualRequired\"");
+  ExpectContains(script, "/api/manual-annotations/load-labelme-result");
+  ExpectContains(script, "/api/run/manual-required/start");
+  ExpectContains(planner, "manual_labelme_path_");
+  ExpectContains(planner, "LoadManualLabelmeTargets");
+  ExpectContains(launch, "manual_labelme_path");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {

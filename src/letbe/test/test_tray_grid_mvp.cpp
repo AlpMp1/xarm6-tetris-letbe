@@ -48,6 +48,26 @@ cv::Mat MakeGridImage(int missing_column = -1, int missing_row = -1) {
   return image;
 }
 
+cv::Mat MakeGridImageWithDistractors() {
+  cv::Mat image = MakeGridImage(4, 6);
+  for (int row = 0; row < 9; ++row) {
+    for (int column = 0; column < 11; ++column) {
+      const cv::Point center(40 + 17 * column + (row % 2) * 3,
+                             70 + 19 * row);
+      cv::circle(image, center, 4, cv::Scalar(120, 120, 120), 2,
+                 cv::LINE_AA);
+    }
+  }
+  for (int row = 0; row < 8; ++row) {
+    for (int column = 0; column < 8; ++column) {
+      const cv::Point center(790 + 19 * column, 330 + 18 * row);
+      cv::circle(image, center, 4, cv::Scalar(125, 125, 125), 2,
+                 cv::LINE_AA);
+    }
+  }
+  return image;
+}
+
 const TrayGridPoint& FindPoint(const TrayGridResult& result,
                                int grid_x,
                                int grid_y) {
@@ -85,12 +105,38 @@ TEST(TrayGridMvpTest, DetectsCompleteGridAndUsesBottomRightOrigin) {
   EXPECT_LT(result.max_grid_residual_px, 1.0);
 }
 
-TEST(TrayGridMvpTest, RejectsMissingMeasuredCircleInsteadOfInterpolating) {
+TEST(TrayGridMvpTest, FitsStandardLatticeWhenOneHoleIsMissing) {
   const TrayGridResult result = DetectTrayGrid(MakeGridImage(4, 6));
 
-  EXPECT_FALSE(result.ok);
-  EXPECT_EQ(result.status, "INCOMPLETE_GRID");
-  EXPECT_LT(result.points.size(), 140U);
+  ASSERT_TRUE(result.ok) << result.status
+                         << " candidates=" << result.candidate_count
+                         << " grid_candidates="
+                         << result.grid_candidate_count;
+  EXPECT_EQ(result.status, "OK_MODEL_FIT");
+  EXPECT_EQ(result.points.size(), 140U);
+
+  const TrayGridPoint& missing = FindPoint(result, 5, 7);
+  const cv::Point2d expected = SyntheticCenter(4, 6);
+  EXPECT_NEAR(missing.center.x, expected.x, 1.0);
+  EXPECT_NEAR(missing.center.y, expected.y, 1.0);
+  EXPECT_LE(result.max_grid_residual_px, 2.0);
+}
+
+TEST(TrayGridMvpTest, FitsStandardLatticeWithManyDistractorCandidates) {
+  const TrayGridResult result = DetectTrayGrid(MakeGridImageWithDistractors());
+
+  ASSERT_TRUE(result.ok) << result.status
+                         << " candidates=" << result.candidate_count
+                         << " grid_candidates="
+                         << result.grid_candidate_count;
+  EXPECT_EQ(result.status, "OK_MODEL_FIT");
+  EXPECT_EQ(result.points.size(), 140U);
+  EXPECT_GE(result.grid_candidate_count, 130);
+
+  const TrayGridPoint& missing = FindPoint(result, 5, 7);
+  const cv::Point2d expected = SyntheticCenter(4, 6);
+  EXPECT_NEAR(missing.center.x, expected.x, 1.0);
+  EXPECT_NEAR(missing.center.y, expected.y, 1.0);
 }
 
 TEST(TrayGridMvpTest, RejectsInvalidImage) {

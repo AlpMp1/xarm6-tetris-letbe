@@ -1,11 +1,15 @@
 #include "bd_csv_utils.h"
 
 #include "letbe/pick_square_extractor.h"
+#include "letbe/RefineTopFace.h"
 #include "letbe/target.h"
 #include "letbe/vision_pipeline.h"
 
+#include <cv_bridge/cv_bridge.h>
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
+#include <ros/ros.h>
+#include <sensor_msgs/image_encodings.h>
 
 #include <algorithm>
 #include <cctype>
@@ -31,6 +35,11 @@ enum class TopFaceMethod {
   kAbsolute,
 };
 
+enum class TopFaceBackend {
+  kHsv,
+  kYolo,
+};
+
 struct Options {
   std::filesystem::path image_path;
   std::filesystem::path csv_path;
@@ -53,8 +62,15 @@ struct Options {
   double row_tolerance_ratio = 0.80;
 
   CenterMode center_mode = CenterMode::kTopFace;
+  TopFaceBackend top_face_backend = TopFaceBackend::kHsv;
   TopFaceMethod top_face_method = TopFaceMethod::kRelative;
   bool fallback_to_rect = false;
+  std::string yolo_model_path;
+  std::string yolo_service_name = "/letbe/yolo_top_face_refine";
+  int yolo_imgsz = 320;
+  double yolo_conf = 0.25;
+  int yolo_roi_expand_px = 18;
+  bool yolo_fallback_to_hsv = true;
   int roi_expand = 10;
   double top_v_percentile = 65.0;
   double top_v_offset = 5.0;
@@ -695,6 +711,52 @@ cv::Mat BuildTopFaceMaskRoi(const cv::Mat& image_roi,
   return top_mask;
 }
 
+bool CallYoloTopFaceMask(const cv::Mat& image_roi,
+                         const cv::Mat& candidate_mask_roi,
+                         const letbe::Target& target,
+                         const Options& options,
+                         cv::Mat* top_mask_roi) {
+  if (top_mask_roi == nullptr || !ros::isInitialized() ||
+      !ros::service::exists(options.yolo_service_name, false)) {
+    return false;
+  }
+  letbe::RefineTopFace service;
+  cv_bridge::CvImage image_message;
+  image_message.encoding = sensor_msgs::image_encodings::BGR8;
+  image_message.image = image_roi;
+  image_message.toImageMsg(service.request.image_roi);
+  cv_bridge::CvImage mask_message;
+  mask_message.encoding = sensor_msgs::image_encodings::MONO8;
+  mask_message.image = candidate_mask_roi;
+  mask_message.toImageMsg(service.request.candidate_mask_roi);
+  service.request.coarse_width = target.rect.size.width;
+  service.request.coarse_height = target.rect.size.height;
+  service.request.coarse_angle_deg = target.rect.angle;
+  service.request.color = static_cast<int>(target.color);
+  service.request.model_path = options.yolo_model_path;
+  service.request.imgsz = options.yolo_imgsz;
+  service.request.conf = options.yolo_conf;
+  if (!ros::service::call(options.yolo_service_name, service) ||
+      !service.response.success) {
+    return false;
+  }
+  try {
+    *top_mask_roi = cv_bridge::toCvCopy(
+                        service.response.mask_roi,
+                        sensor_msgs::image_encodings::MONO8)
+                        ->image;
+  } catch (const cv_bridge::Exception&) {
+    return false;
+  }
+  if (top_mask_roi->empty() ||
+      top_mask_roi->size() != candidate_mask_roi.size()) {
+    return false;
+  }
+  cv::threshold(*top_mask_roi, *top_mask_roi, 0, 255, cv::THRESH_BINARY);
+  cv::bitwise_and(*top_mask_roi, candidate_mask_roi, *top_mask_roi);
+  return cv::countNonZero(*top_mask_roi) > 0;
+}
+
 bool RefineTopFace(const cv::Mat& image,
                    const cv::Mat& formal_mask,
                    const letbe::Target& target,
@@ -704,15 +766,28 @@ bool RefineTopFace(const cv::Mat& image,
   if (detection == nullptr) {
     return false;
   }
-  const cv::Rect roi = ExpandedBoundingRect(target.rect, options.roi_expand, image.size());
+  const int expand_px = options.top_face_backend == TopFaceBackend::kYolo
+                            ? options.yolo_roi_expand_px
+                            : options.roi_expand;
+  const cv::Rect roi = ExpandedBoundingRect(target.rect, expand_px, image.size());
   if (roi.empty()) {
     return false;
   }
 
   const cv::Mat candidate_mask_roi = BuildCandidateMaskRoi(formal_mask, target.rect, roi);
   double v_threshold = -1.0;
-  const cv::Mat top_mask_roi =
-      BuildTopFaceMaskRoi(image(roi), candidate_mask_roi, options, &v_threshold);
+  cv::Mat top_mask_roi;
+  if (options.top_face_backend == TopFaceBackend::kYolo) {
+    if (!CallYoloTopFaceMask(image(roi), candidate_mask_roi, target, options,
+                             &top_mask_roi) &&
+        !options.yolo_fallback_to_hsv) {
+      return false;
+    }
+  }
+  if (top_mask_roi.empty()) {
+    top_mask_roi =
+        BuildTopFaceMaskRoi(image(roi), candidate_mask_roi, options, &v_threshold);
+  }
 
   if (top_mask_full != nullptr && !top_mask_full->empty()) {
     cv::Mat destination = (*top_mask_full)(roi);
@@ -964,45 +1039,24 @@ void DrawCorners(cv::Mat* image,
   }
 }
 
-void DrawDiagonals(cv::Mat* image,
-                   const std::vector<cv::Point2f>& corners,
-                   const cv::Scalar& color) {
-  if (image == nullptr || image->empty() || corners.size() != 4) {
-    return;
-  }
-  cv::line(*image, corners[0], corners[2], color, 1, cv::LINE_AA);
-  cv::line(*image, corners[1], corners[3], color, 1, cv::LINE_AA);
-}
-
 void DrawDebug(cv::Mat* image, const std::vector<Detection>& detections) {
   if (image == nullptr || image->empty()) {
     return;
   }
   for (const Detection& detection : detections) {
-    DrawCorners(image, detection.coarse_corners, cv::Scalar(0, 180, 0), 2);
-    DrawDiagonals(image, detection.coarse_corners, cv::Scalar(0, 180, 0));
-
-    if (detection.refined) {
-      DrawCorners(image, detection.top_corners, cv::Scalar(255, 255, 0), 2);
-      DrawDiagonals(image, detection.top_corners, cv::Scalar(255, 255, 0));
+    // The pick-square recognition image deliberately shows only two things per
+    // square: the refined frame and a small red dot at the true center.  All
+    // diagonals, the coarse overlay, the cross marker, labels and the formal
+    // pick ring are removed so the operator sees exactly where the pick point
+    // lands.
+    const std::vector<cv::Point2f>& frame =
+        detection.refined ? detection.top_corners : detection.coarse_corners;
+    if (frame.size() == 4) {
+      DrawCorners(image, frame, cv::Scalar(255, 255, 0), 2);
     }
-
-    const cv::Point center(cvRound(detection.center.x), cvRound(detection.center.y));
-    cv::drawMarker(*image, center, cv::Scalar(0, 0, 255), cv::MARKER_CROSS, 22, 2,
-                   cv::LINE_AA);
-    cv::putText(*image, detection.label, center + cv::Point(8, -8),
-                cv::FONT_HERSHEY_SIMPLEX, 0.65, cv::Scalar(0, 0, 255), 2,
-                cv::LINE_AA);
-
-    const cv::Point formal_pick(cvRound(detection.formal_pick_point.x),
-                                cvRound(detection.formal_pick_point.y));
-    cv::circle(*image, formal_pick, 5, cv::Scalar(255, 0, 255), 2, cv::LINE_AA);
-
-    if (detection.used_rect_fallback) {
-      cv::putText(*image, "RECT_FALLBACK", center + cv::Point(8, 16),
-                  cv::FONT_HERSHEY_SIMPLEX, 0.45, cv::Scalar(0, 0, 255), 1,
-                  cv::LINE_AA);
-    }
+    const cv::Point center(cvRound(detection.center.x),
+                           cvRound(detection.center.y));
+    cv::circle(*image, center, 2, cv::Scalar(0, 0, 255), -1, cv::LINE_AA);
   }
 }
 
@@ -1039,11 +1093,21 @@ Options ToInternalOptions(const PickExtractorOptions& public_options) {
   options.row_tolerance_ratio = public_options.row_tolerance_ratio;
   options.center_mode =
       public_options.top_face_refine_enabled ? CenterMode::kTopFace : CenterMode::kRect;
+  options.top_face_backend =
+      public_options.top_face_backend == PickTopFaceBackend::kYolo
+          ? TopFaceBackend::kYolo
+          : TopFaceBackend::kHsv;
   options.top_face_method =
       public_options.top_face_method == PickTopFaceMethod::kAbsolute
           ? TopFaceMethod::kAbsolute
           : TopFaceMethod::kRelative;
   options.fallback_to_rect = public_options.fallback_to_rect;
+  options.yolo_model_path = public_options.yolo_model_path;
+  options.yolo_service_name = public_options.yolo_service_name;
+  options.yolo_imgsz = public_options.yolo_imgsz;
+  options.yolo_conf = public_options.yolo_conf;
+  options.yolo_roi_expand_px = public_options.yolo_roi_expand_px;
+  options.yolo_fallback_to_hsv = public_options.yolo_fallback_to_hsv;
   options.roi_expand = public_options.roi_expand;
   options.top_v_percentile = public_options.top_v_percentile;
   options.top_v_offset = public_options.top_v_offset;
@@ -1074,6 +1138,8 @@ PickDetection ToPublicDetection(const Detection& detection) {
   public_detection.top_v_threshold = detection.top_v_threshold;
   public_detection.refined = detection.refined;
   public_detection.used_rect_fallback = detection.used_rect_fallback;
+  public_detection.coarse_corners = detection.coarse_corners;
+  public_detection.top_corners = detection.top_corners;
   return public_detection;
 }
 

@@ -164,6 +164,28 @@ bool ValidateValue(const std::string& path,
     }
     return false;
   }
+  if (path == "vision/top_face_refine/method" &&
+      value.string_value != "hsv" && value.string_value != "yolo") {
+    if (error != nullptr) {
+      *error = "vision/top_face_refine/method must be hsv or yolo";
+    }
+    return false;
+  }
+  if (path == "vision/top_face_refine/yolo/imgsz" &&
+      (value.int_value < 32 || value.int_value > 2048)) {
+    if (error != nullptr) {
+      *error = "vision/top_face_refine/yolo/imgsz must be in 32..2048";
+    }
+    return false;
+  }
+  if (path == "vision/top_face_refine/yolo/conf" &&
+      (!std::isfinite(value.double_value) || value.double_value <= 0.0 ||
+       value.double_value > 1.0)) {
+    if (error != nullptr) {
+      *error = "vision/top_face_refine/yolo/conf must be in (0,1]";
+    }
+    return false;
+  }
   if (value.type == ValueType::kDouble &&
       !std::isfinite(value.double_value)) {
     if (error != nullptr) {
@@ -298,6 +320,7 @@ const std::map<std::string, ValueType>& AllowedTypes() {
       {"vision/code_decode_max_hamming_distance", ValueType::kInt},
       {"vision/top_face_refine/enabled", ValueType::kBool},
       {"vision/top_face_refine/required", ValueType::kBool},
+      {"vision/top_face_refine/method", ValueType::kString},
       {"vision/top_face_refine/roi_expand_px", ValueType::kInt},
       {"vision/top_face_refine/highlight_v_max", ValueType::kInt},
       {"vision/top_face_refine/hist_h_bins", ValueType::kInt},
@@ -324,9 +347,20 @@ const std::map<std::string, ValueType>& AllowedTypes() {
       {"vision/top_face_refine/coded_shape_ratio_max", ValueType::kDouble},
       {"vision/top_face_refine/line_area_ratio_min", ValueType::kDouble},
       {"vision/top_face_refine/line_area_ratio_max", ValueType::kDouble},
+      {"vision/top_face_refine/yolo/model_path", ValueType::kString},
+      {"vision/top_face_refine/yolo/service_name", ValueType::kString},
+      {"vision/top_face_refine/yolo/imgsz", ValueType::kInt},
+      {"vision/top_face_refine/yolo/conf", ValueType::kDouble},
+      {"vision/top_face_refine/yolo/roi_expand_px", ValueType::kInt},
+      {"vision/top_face_refine/yolo/fallback_to_hsv", ValueType::kBool},
       {"vision/expected_total_targets", ValueType::kInt},
       {"vision/save_debug_images", ValueType::kBool},
       {"execution/use_visual_tray", ValueType::kBool},
+      {"execution/use_manual_tray_corners", ValueType::kBool},
+      {"execution/manual_tray_tl", ValueType::kDoubleArray},
+      {"execution/manual_tray_tr", ValueType::kDoubleArray},
+      {"execution/manual_tray_bl", ValueType::kDoubleArray},
+      {"execution/manual_tray_br", ValueType::kDoubleArray},
       {"execution/standby_pose", ValueType::kDoubleArray},
       {"execution/prepare_mvacc", ValueType::kDouble},
       {"execution/prepare_mvvelo", ValueType::kDouble},

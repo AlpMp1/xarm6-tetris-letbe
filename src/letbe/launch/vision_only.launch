@@ -8,6 +8,11 @@
   -->
   <arg name="image_topic" default="/camera/color/image_rect_color"/>
 
+  <node pkg="letbe" type="yolo_top_face_service_node.py"
+        name="yolo_top_face_service_node" output="screen">
+    <rosparam command="load" file="$(find letbe)/config/app.yaml"/>
+  </node>
+
   <node pkg="letbe" type="planner_node" name="planner_node" output="screen">
     <rosparam command="load" file="$(find letbe)/config/app.yaml"/>
     <!--

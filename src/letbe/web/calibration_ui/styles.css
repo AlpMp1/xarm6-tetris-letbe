@@ -263,6 +263,85 @@ button:disabled {
   display: block;
 }
 
+.manual-annotation-panel {
+  margin-bottom: 12px;
+}
+
+.manual-editor {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(260px, 0.8fr);
+  gap: 12px;
+}
+
+.manual-canvas-wrap {
+  position: relative;
+  min-height: 360px;
+  background: #0f172a;
+  border: 1px solid #111827;
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.manual-canvas-wrap img,
+.manual-canvas-wrap canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.manual-canvas-wrap canvas {
+  cursor: crosshair;
+}
+
+.manual-sidebar {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+}
+
+.manual-info,
+.manual-summary {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px;
+  background: #f8fafc;
+  color: #344054;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  white-space: pre-wrap;
+}
+
+.labelme-draft-panel {
+  margin-bottom: 12px;
+}
+
+.labelme-flow {
+  display: grid;
+  gap: 12px;
+}
+
+.path-card {
+  background: #f8fafc;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px;
+}
+
+.path-title {
+  color: var(--text);
+  font-weight: 700;
+  margin-bottom: 6px;
+}
+
+.command-line {
+  display: block;
+  overflow-x: auto;
+  color: #344054;
+  white-space: pre;
+}
+
 .tabs {
   display: flex;
   gap: 6px;
@@ -681,7 +760,8 @@ pre {
   }
 
   .placement-source-card,
-  .place-layout {
+  .place-layout,
+  .manual-editor {
     grid-template-columns: 1fr;
   }
 

@@ -1,0 +1,27 @@
+<launch>
+  <!--
+    实验：单帧 4x7 非对称圆点板检测。
+    完全独立于正式比赛流程，只订阅相机图像与 camera_info，
+    把检测结果写到 /tmp/letbe_robotics_calib（clean/debug/centers.csv/result.json）。
+  -->
+  <arg name="image_topic" default="/camera/color/image_rect_color"/>
+  <arg name="camera_info_topic" default="/camera/color/camera_info"/>
+  <arg name="output_root" default="/tmp/letbe_robotics_calib"/>
+  <arg name="cols" default="4"/>
+  <arg name="rows" default="7"/>
+  <arg name="spacing_mm" default="0.0"/>
+  <arg name="use_rectified_image" default="true"/>
+  <arg name="timeout_sec" default="10.0"/>
+
+  <node pkg="letbe" type="robotics_circle_grid_detect_node"
+        name="robotics_circle_grid_detect_node" output="screen">
+    <param name="image_topic" value="$(arg image_topic)"/>
+    <param name="camera_info_topic" value="$(arg camera_info_topic)"/>
+    <param name="output_root" value="$(arg output_root)"/>
+    <param name="cols" value="$(arg cols)"/>
+    <param name="rows" value="$(arg rows)"/>
+    <param name="spacing_mm" value="$(arg spacing_mm)"/>
+    <param name="use_rectified_image" value="$(arg use_rectified_image)"/>
+    <param name="timeout_sec" value="$(arg timeout_sec)"/>
+  </node>
+</launch>

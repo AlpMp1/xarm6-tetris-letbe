@@ -117,7 +117,15 @@ vision:
     # keep top-face comment
     enabled: true
     required: true
+    method: "hsv"
     roi_expand_px: 10
+    yolo:
+      model_path: ""
+      service_name: "/letbe/yolo_top_face_refine"
+      imgsz: 320
+      conf: 0.25
+      roi_expand_px: 18
+      fallback_to_hsv: true
     highlight_v_max: 230
     close_kernel: 5
     coded_shape_ratio_min: 1.2
@@ -262,6 +270,10 @@ TEST(RuntimeConfigWriterTest, UpdatesCameraAndTopFaceNestedValuesInPlace) {
       {ConfigPatch{"camera/color_exposure", DoubleValue(18.0)},
        ConfigPatch{"camera/color_gain", DoubleValue(17.0)},
        ConfigPatch{"vision/top_face_refine/highlight_v_max", IntValue(225)},
+       ConfigPatch{"vision/top_face_refine/method", StringValue("yolo")},
+       ConfigPatch{"vision/top_face_refine/yolo/model_path",
+                   StringValue("/tmp/top-face.pt")},
+       ConfigPatch{"vision/top_face_refine/yolo/conf", DoubleValue(0.33)},
        ConfigPatch{"vision/top_face_refine/close_kernel", IntValue(7)},
        ConfigPatch{"vision/top_face_refine/coded_shape_ratio_min",
                    DoubleValue(1.1)},
@@ -279,6 +291,9 @@ TEST(RuntimeConfigWriterTest, UpdatesCameraAndTopFaceNestedValuesInPlace) {
   EXPECT_NE(text.find("    required: true"), std::string::npos);
   EXPECT_NE(text.find("    roi_expand_px: 10"), std::string::npos);
   EXPECT_NE(text.find("    highlight_v_max: 225"), std::string::npos);
+  EXPECT_NE(text.find("    method: \"yolo\""), std::string::npos);
+  EXPECT_NE(text.find("      model_path: \"/tmp/top-face.pt\""), std::string::npos);
+  EXPECT_NE(text.find("      conf: 0.33"), std::string::npos);
   EXPECT_NE(text.find("    close_kernel: 7"), std::string::npos);
   EXPECT_NE(text.find("    coded_shape_ratio_min: 1.1"), std::string::npos);
   EXPECT_NE(text.find("    coded_shape_ratio_max: 1.9"), std::string::npos);

@@ -358,7 +358,9 @@ bool VisionPipeline::Initialize(std::string* error) {
   return strategy_solver_.LoadTemplate(config_.strategy.template_path, error);
 }
 
-bool VisionPipeline::Process(const cv::Mat& frame, VisionResult* result, std::string* error) const {
+bool VisionPipeline::ProcessDetectionsOnly(const cv::Mat& frame,
+                                           VisionResult* result,
+                                           std::string* error) const {
   if (result == nullptr) {
     if (error != nullptr) {
       *error = "result pointer is null";
@@ -374,7 +376,6 @@ bool VisionPipeline::Process(const cv::Mat& frame, VisionResult* result, std::st
   }
 
   *result = VisionResult();
-  result->execution_ready = false;
   result->raw_image = frame.clone();
   cv::Mat working = frame.clone();
   if (config_.vision.mirror_image) {
@@ -399,15 +400,16 @@ bool VisionPipeline::Process(const cv::Mat& frame, VisionResult* result, std::st
 
   int line = 0;
   cv::putText(result->annotated,
-              "total=" + std::to_string(result->total_targets) + "/" +
+              "draft total=" + std::to_string(result->total_targets) + "/" +
                   std::to_string(config_.vision.expected_total_targets),
               cv::Point(20, 30 + line * 20), cv::FONT_HERSHEY_SIMPLEX, 0.55,
               cv::Scalar(255, 255, 255), 1, cv::LINE_AA);
   ++line;
   for (PieceColor color : ManagedPieceColors()) {
     const auto it = result->targets_by_color.find(color);
-    const int count =
-        it == result->targets_by_color.end() ? 0 : static_cast<int>(it->second.size());
+    const int count = it == result->targets_by_color.end()
+                          ? 0
+                          : static_cast<int>(it->second.size());
     cv::putText(result->annotated,
                 PieceColorToString(color) + "=" + std::to_string(count),
                 cv::Point(20, 30 + line * 20), cv::FONT_HERSHEY_SIMPLEX, 0.5,
@@ -415,8 +417,71 @@ bool VisionPipeline::Process(const cv::Mat& frame, VisionResult* result, std::st
     ++line;
   }
 
+  result->placements.clear();
+  result->commands.clear();
+  result->execution_ready = false;
+  return true;
+}
+
+bool VisionPipeline::Process(const cv::Mat& frame, VisionResult* result, std::string* error) const {
+  if (result == nullptr) {
+    if (error != nullptr) {
+      *error = "result pointer is null";
+    }
+    return false;
+  }
+  if (!ProcessDetectionsOnly(frame, result, error)) {
+    return false;
+  }
+  return CompleteRequiredPlanning(result, error);
+}
+
+bool VisionPipeline::CompleteRequiredPlanning(VisionResult* result,
+                                              std::string* error) const {
+  if (result == nullptr) {
+    if (error != nullptr) {
+      *error = "result pointer is null";
+    }
+    return false;
+  }
+  result->execution_ready = false;
+  if (result->working_image.empty()) {
+    if (error != nullptr) {
+      *error = "working image is empty";
+    }
+    return false;
+  }
+  if (config_.vision.sort_targets_by_position) {
+    SortTargets(&result->targets_by_color);
+  }
+  result->gate = EvaluateVisionExecutionGate(
+      result->targets_by_color, config_.vision.expected_total_targets,
+      config_.vision.top_face_refine.enabled);
+  result->total_targets = result->gate.total_targets;
+
+  int line = 0;
+  if (!result->annotated.empty()) {
+    cv::putText(result->annotated,
+                "total=" + std::to_string(result->total_targets) + "/" +
+                    std::to_string(config_.vision.expected_total_targets),
+                cv::Point(20, 30 + line * 20), cv::FONT_HERSHEY_SIMPLEX,
+                0.55, cv::Scalar(255, 255, 255), 1, cv::LINE_AA);
+    ++line;
+    for (PieceColor color : ManagedPieceColors()) {
+      const auto it = result->targets_by_color.find(color);
+      const int count = it == result->targets_by_color.end()
+                            ? 0
+                            : static_cast<int>(it->second.size());
+      cv::putText(result->annotated,
+                  PieceColorToString(color) + "=" + std::to_string(count),
+                  cv::Point(20, 30 + line * 20), cv::FONT_HERSHEY_SIMPLEX,
+                  0.5, cv::Scalar(255, 255, 255), 1, cv::LINE_AA);
+      ++line;
+    }
+  }
+
   calibration::TrayGridResult tray;
-  const bool tray_ready = PrepareTrayForFrame(working, result, &tray);
+  const bool tray_ready = PrepareTrayForFrame(result->working_image, result, &tray);
   if (!tray_ready) {
     result->gate.ready = false;
     result->gate.block_reason = "TRAY_GRID_FAILED:" + result->tray_status;
@@ -486,22 +551,31 @@ bool VisionPipeline::ProcessAdvanced(
     return false;
   }
 
-  *result = VisionResult();
-  result->execution_ready = false;
-  result->raw_image = frame.clone();
-  cv::Mat working = frame.clone();
-  if (config_.vision.mirror_image) {
-    cv::flip(working, working, 1);
+  if (!ProcessDetectionsOnly(frame, result, error)) {
+    return false;
   }
-  result->working_image = working.clone();
+  return CompleteAdvancedPlanning(result, expected_total_targets, color_order,
+                                  error);
+}
 
-  BuildBinaryArtifacts(working, result);
-  result->top_face_mask = cv::Mat::zeros(result->binary_mask.size(), CV_8UC1);
-  result->annotated = working.clone();
-  result->targets_by_color =
-      detector_.Detect(result->binary_mask, working, &result->annotated,
-                       &result->top_face_mask);
-
+bool VisionPipeline::CompleteAdvancedPlanning(
+    VisionResult* result,
+    int expected_total_targets,
+    const std::vector<PieceColor>& color_order,
+    std::string* error) const {
+  if (result == nullptr) {
+    if (error != nullptr) {
+      *error = "result pointer is null";
+    }
+    return false;
+  }
+  result->execution_ready = false;
+  if (result->working_image.empty()) {
+    if (error != nullptr) {
+      *error = "working image is empty";
+    }
+    return false;
+  }
   if (config_.vision.sort_targets_by_position) {
     SortTargets(&result->targets_by_color);
   }
@@ -511,25 +585,30 @@ bool VisionPipeline::ProcessAdvanced(
   result->total_targets = result->gate.total_targets;
 
   int line = 0;
-  cv::putText(result->annotated,
-              "ADV total=" + std::to_string(result->total_targets) + "/" +
-                  std::to_string(expected_total_targets),
-              cv::Point(20, 30 + line * 20), cv::FONT_HERSHEY_SIMPLEX, 0.55,
-              cv::Scalar(0, 255, 255), 1, cv::LINE_AA);
-  ++line;
-  for (PieceColor color : ManagedPieceColors()) {
-    const auto it = result->targets_by_color.find(color);
-    const int count =
-        it == result->targets_by_color.end() ? 0 : static_cast<int>(it->second.size());
+  if (!result->annotated.empty()) {
     cv::putText(result->annotated,
-                PieceColorToString(color) + "=" + std::to_string(count),
-                cv::Point(20, 30 + line * 20), cv::FONT_HERSHEY_SIMPLEX, 0.5,
-                cv::Scalar(255, 255, 255), 1, cv::LINE_AA);
+                "ADV total=" + std::to_string(result->total_targets) + "/" +
+                    std::to_string(expected_total_targets),
+                cv::Point(20, 30 + line * 20), cv::FONT_HERSHEY_SIMPLEX, 0.55,
+                cv::Scalar(0, 255, 255), 1, cv::LINE_AA);
     ++line;
+    for (PieceColor color : ManagedPieceColors()) {
+      const auto it = result->targets_by_color.find(color);
+      const int count =
+          it == result->targets_by_color.end()
+              ? 0
+              : static_cast<int>(it->second.size());
+      cv::putText(result->annotated,
+                  PieceColorToString(color) + "=" + std::to_string(count),
+                  cv::Point(20, 30 + line * 20), cv::FONT_HERSHEY_SIMPLEX, 0.5,
+                  cv::Scalar(255, 255, 255), 1, cv::LINE_AA);
+      ++line;
+    }
   }
 
   calibration::TrayGridResult tray;
-  const bool tray_ready = PrepareTrayForFrame(working, result, &tray);
+  const bool tray_ready =
+      PrepareTrayForFrame(result->working_image, result, &tray);
   if (!tray_ready) {
     result->gate.ready = false;
     result->gate.block_reason = "TRAY_GRID_FAILED:" + result->tray_status;
@@ -547,7 +626,9 @@ bool VisionPipeline::ProcessAdvanced(
     const int color_index = PieceColorToIndex(color);
     const auto it = result->targets_by_color.find(color);
     counts[static_cast<size_t>(color_index)] =
-        it == result->targets_by_color.end() ? 0 : static_cast<int>(it->second.size());
+        it == result->targets_by_color.end()
+            ? 0
+            : static_cast<int>(it->second.size());
   }
 
   if (!strategy_solver_.SolveAdvanced(counts, color_order, config_.strategy,
@@ -665,6 +746,38 @@ bool VisionPipeline::PrepareTrayForFrame(
   result->tray_vision_enabled = config_.execution.use_visual_tray;
   if (!config_.execution.use_visual_tray) {
     result->tray_status = "DISABLED";
+    return true;
+  }
+
+  if (config_.execution.use_manual_tray_corners) {
+    // Manual fallback: derive the 10x14 grid from four annotated corner holes
+    // instead of running the unstable automatic detector.
+    const auto& e = config_.execution;
+    std::string error;
+    *tray = calibration::BuildTrayGridFromCorners(
+        cv::Point2f(static_cast<float>(e.manual_tray_tl[0]),
+                    static_cast<float>(e.manual_tray_tl[1])),
+        cv::Point2f(static_cast<float>(e.manual_tray_tr[0]),
+                    static_cast<float>(e.manual_tray_tr[1])),
+        cv::Point2f(static_cast<float>(e.manual_tray_bl[0]),
+                    static_cast<float>(e.manual_tray_bl[1])),
+        cv::Point2f(static_cast<float>(e.manual_tray_br[0]),
+                    static_cast<float>(e.manual_tray_br[1])),
+        calibration::TrayGridOptions{}.expected_columns,
+        calibration::TrayGridOptions{}.expected_rows, &error);
+    if (!tray->ok) {
+      result->tray_status = "MANUAL_TRAY_FAILED:" + error;
+      result->tray_vision_ok = false;
+      return false;
+    }
+    result->tray_vision_ok = true;
+    result->tray_status = tray->status;
+    result->tray_candidate_count = tray->candidate_count;
+    result->tray_grid_candidate_count = tray->grid_candidate_count;
+    result->tray_point_count = static_cast<int>(tray->points.size());
+    result->tray_max_grid_residual_px = tray->max_grid_residual_px;
+    result->annotated =
+        calibration::DrawTrayGridResult(result->annotated, *tray);
     return true;
   }
 

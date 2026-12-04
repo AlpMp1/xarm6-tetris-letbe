@@ -125,6 +125,8 @@ enum class TopFaceFailureCode {
   kAreaRatioInvalid,
   kShapeRatioInvalid,
   kCenterShiftInvalid,
+  kYoloServiceUnavailable,
+  kYoloMaskEmpty,
   kCodeDecodeFailed,
   kCodeMismatch
 };

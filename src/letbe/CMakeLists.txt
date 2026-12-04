@@ -10,6 +10,7 @@ find_package(catkin REQUIRED COMPONENTS
   cv_bridge
   image_transport
   message_generation
+  orbbec_camera
   roscpp
   roslib
   sensor_msgs
@@ -28,17 +29,19 @@ add_message_files(
 add_service_files(
   FILES
   Move_once.srv
+  RefineTopFace.srv
 )
 
 generate_messages(
   DEPENDENCIES
+  sensor_msgs
   std_msgs
 )
 
 catkin_package(
   INCLUDE_DIRS include
   LIBRARIES letbe_core letbe_calibration
-  CATKIN_DEPENDS cv_bridge image_transport message_runtime roscpp roslib sensor_msgs std_msgs std_srvs xarm_msgs
+  CATKIN_DEPENDS cv_bridge image_transport message_runtime orbbec_camera roscpp roslib sensor_msgs std_msgs std_srvs xarm_msgs
 )
 
 include_directories(
@@ -51,21 +54,34 @@ include_directories(
 # can stay thin and mostly act as glue / orchestration layers.
 add_library(letbe_core
   src/arrival_monitor.cpp
+  src/asymmetric_circle_grid.cpp
+  src/block_dataset_store.cpp
+  src/color_camera_control.cpp
+  src/dataset_capture_gate.cpp
+  src/dataset_capture_record.cpp
+  src/dataset_frame_buffer.cpp
   src/execution_approval_gate.cpp
   src/execution_route.cpp
+  src/hand_eye_dataset.cpp
+  src/hand_eye_solver.cpp
   src/joint_transfer_candidates.cpp
+  src/manual_labelme.cpp
   src/motion_sequence.cpp
   src/pipeline_start_gate.cpp
   src/pick_place_waypoints.cpp
+  src/pixel_to_base_projector.cpp
   src/robot_connection.cpp
+  src/robotics_calibration_types.cpp
   src/runtime_config.cpp
   src/runtime_status_json.cpp
   src/strategy.cpp
   src/target.cpp
+  src/tcp_calibration.cpp
   src/top_face_refiner.cpp
   src/tray_grid_mvp.cpp
   src/vision_pipeline.cpp
   src/vision_report_io.cpp
+  src/workplane_calibration.cpp
   src/xarm_planning_client.cpp
   src/yaw_candidates.cpp
 )
@@ -173,6 +189,20 @@ target_link_libraries(capture_frame_node
   ${OpenCV_LIBRARIES}
 )
 
+add_executable(block_dataset_capture_node
+  src/block_dataset_capture_node.cpp
+  src/simple_http_server.cpp
+)
+add_dependencies(block_dataset_capture_node
+  ${${PROJECT_NAME}_EXPORTED_TARGETS}
+  ${catkin_EXPORTED_TARGETS}
+)
+target_link_libraries(block_dataset_capture_node
+  letbe_core
+  ${catkin_LIBRARIES}
+  ${OpenCV_LIBRARIES}
+)
+
 add_executable(circle_center_mvp_node src/circle_center_mvp_node.cpp)
 add_dependencies(circle_center_mvp_node
   ${${PROJECT_NAME}_EXPORTED_TARGETS}
@@ -211,6 +241,32 @@ add_dependencies(tray_to_arm_test_node
   ${catkin_EXPORTED_TARGETS}
 )
 target_link_libraries(tray_to_arm_test_node
+  letbe_core
+  ${catkin_LIBRARIES}
+  ${OpenCV_LIBRARIES}
+)
+
+add_executable(robotics_circle_grid_detect_node
+  src/robotics_circle_grid_detect_node.cpp
+)
+add_dependencies(robotics_circle_grid_detect_node
+  ${${PROJECT_NAME}_EXPORTED_TARGETS}
+  ${catkin_EXPORTED_TARGETS}
+)
+target_link_libraries(robotics_circle_grid_detect_node
+  letbe_core
+  ${catkin_LIBRARIES}
+  ${OpenCV_LIBRARIES}
+)
+
+add_executable(robotics_calibration_report_node
+  src/robotics_calibration_report_node.cpp
+)
+add_dependencies(robotics_calibration_report_node
+  ${${PROJECT_NAME}_EXPORTED_TARGETS}
+  ${catkin_EXPORTED_TARGETS}
+)
+target_link_libraries(robotics_calibration_report_node
   letbe_core
   ${catkin_LIBRARIES}
   ${OpenCV_LIBRARIES}
@@ -312,6 +368,10 @@ if(CATKIN_ENABLE_TESTING)
                      ${CMAKE_CURRENT_SOURCE_DIR}/test/test_run_ui_logic.js)
   endif()
 
+  add_test(NAME test_block_dataset_camera_guard
+           COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/test/test_block_dataset_camera_guard.sh
+                   ${CMAKE_CURRENT_SOURCE_DIR}/scripts/block_dataset_camera_guard.sh)
+
   catkin_add_gtest(test_public_repository_contract
                    test/test_public_repository_contract.cpp)
   if(TARGET test_public_repository_contract)
@@ -385,6 +445,14 @@ if(CATKIN_ENABLE_TESTING)
                    test/test_transfer_runtime_config.cpp)
   if(TARGET test_transfer_runtime_config)
     target_link_libraries(test_transfer_runtime_config
+      letbe_core
+      ${OpenCV_LIBRARIES}
+    )
+  endif()
+
+  catkin_add_gtest(test_manual_labelme test/test_manual_labelme.cpp)
+  if(TARGET test_manual_labelme)
+    target_link_libraries(test_manual_labelme
       letbe_core
       ${OpenCV_LIBRARIES}
     )
@@ -468,7 +536,9 @@ if(CATKIN_ENABLE_TESTING)
     target_compile_definitions(test_calibration_ui_transfer_controls PRIVATE
       LETBE_UI_NODE_SOURCE_PATH="${CMAKE_CURRENT_SOURCE_DIR}/src/calibration_ui_node.cpp"
       LETBE_RUN_HTML_PATH="${CMAKE_CURRENT_SOURCE_DIR}/web/calibration_ui/run.html"
-      LETBE_RUN_JS_PATH="${CMAKE_CURRENT_SOURCE_DIR}/web/calibration_ui/run.js")
+      LETBE_RUN_JS_PATH="${CMAKE_CURRENT_SOURCE_DIR}/web/calibration_ui/run.js"
+      LETBE_PLANNER_SOURCE_PATH="${CMAKE_CURRENT_SOURCE_DIR}/src/planner_node.cpp"
+      LETBE_FULL_SYSTEM_LAUNCH_PATH="${CMAKE_CURRENT_SOURCE_DIR}/launch/full_system.launch")
   endif()
 
   catkin_add_gtest(test_runtime_status_json
@@ -522,6 +592,45 @@ if(CATKIN_ENABLE_TESTING)
     )
   endif()
 
+  catkin_add_gtest(test_dataset_capture_gate
+                   test/test_dataset_capture_gate.cpp)
+  if(TARGET test_dataset_capture_gate)
+    target_link_libraries(test_dataset_capture_gate letbe_core)
+  endif()
+
+  catkin_add_gtest(test_dataset_frame_buffer
+                   test/test_dataset_frame_buffer.cpp)
+  if(TARGET test_dataset_frame_buffer)
+    target_link_libraries(test_dataset_frame_buffer
+      letbe_core
+      ${OpenCV_LIBRARIES}
+    )
+  endif()
+
+  catkin_add_gtest(test_dataset_capture_record
+                   test/test_dataset_capture_record.cpp)
+  if(TARGET test_dataset_capture_record)
+    target_link_libraries(test_dataset_capture_record
+      letbe_core
+      ${OpenCV_LIBRARIES}
+    )
+  endif()
+
+  catkin_add_gtest(test_block_dataset_store
+                   test/test_block_dataset_store.cpp)
+  if(TARGET test_block_dataset_store)
+    target_link_libraries(test_block_dataset_store
+      letbe_core
+      ${OpenCV_LIBRARIES}
+    )
+  endif()
+
+  catkin_add_gtest(test_color_camera_control
+                   test/test_color_camera_control.cpp)
+  if(TARGET test_color_camera_control)
+    target_link_libraries(test_color_camera_control letbe_core)
+  endif()
+
   catkin_add_gtest(test_visual_tray_placement test/test_visual_tray_placement.cpp)
   if(TARGET test_visual_tray_placement)
     target_link_libraries(test_visual_tray_placement
@@ -572,12 +681,82 @@ if(CATKIN_ENABLE_TESTING)
     )
   endif()
 
+  catkin_add_gtest(test_manual_tray_corners
+    test/test_manual_tray_corners.cpp
+  )
+  if(TARGET test_manual_tray_corners)
+    target_link_libraries(test_manual_tray_corners
+      letbe_calibration
+      ${OpenCV_LIBRARIES}
+    )
+  endif()
+
   catkin_add_gtest(test_xarm_prepared_move
     test/test_xarm_prepared_move.cpp
   )
+
+  catkin_add_gtest(test_asymmetric_circle_grid
+    test/test_asymmetric_circle_grid.cpp
+  )
+  if(TARGET test_asymmetric_circle_grid)
+    target_link_libraries(test_asymmetric_circle_grid
+      letbe_core
+      ${OpenCV_LIBRARIES}
+    )
+  endif()
+
+  catkin_add_gtest(test_hand_eye_dataset
+    test/test_hand_eye_dataset.cpp
+  )
+  if(TARGET test_hand_eye_dataset)
+    target_link_libraries(test_hand_eye_dataset
+      letbe_core
+      ${OpenCV_LIBRARIES}
+    )
+  endif()
+
+  catkin_add_gtest(test_hand_eye_solver
+    test/test_hand_eye_solver.cpp
+  )
+  if(TARGET test_hand_eye_solver)
+    target_link_libraries(test_hand_eye_solver
+      letbe_core
+      ${OpenCV_LIBRARIES}
+    )
+  endif()
+
+  catkin_add_gtest(test_tcp_calibration
+    test/test_tcp_calibration.cpp
+  )
+  if(TARGET test_tcp_calibration)
+    target_link_libraries(test_tcp_calibration
+      letbe_core
+      ${OpenCV_LIBRARIES}
+    )
+  endif()
+
+  catkin_add_gtest(test_workplane_calibration
+    test/test_workplane_calibration.cpp
+  )
+  if(TARGET test_workplane_calibration)
+    target_link_libraries(test_workplane_calibration
+      letbe_core
+      ${OpenCV_LIBRARIES}
+    )
+  endif()
+
+  catkin_add_gtest(test_pixel_to_base_projector
+    test/test_pixel_to_base_projector.cpp
+  )
+  if(TARGET test_pixel_to_base_projector)
+    target_link_libraries(test_pixel_to_base_projector
+      letbe_core
+      ${OpenCV_LIBRARIES}
+    )
+  endif()
 endif()
 
-install(TARGETS letbe_core letbe_calibration planner_node move_service_node vision_debug_node vision_report_capture_node vision_top_face_replay_node capture_frame_node circle_center_mvp_node tray_grid_mvp_node camera_to_arm_test_node tray_to_arm_test_node vision_pick_verify_node calibration_ui_node bd_csv_inspect bd_pixel_picker bd_square_center_extract bd_xarm_get_pose_ros bd_planar_fit bd_height_fit
+install(TARGETS letbe_core letbe_calibration planner_node move_service_node vision_debug_node vision_report_capture_node vision_top_face_replay_node capture_frame_node block_dataset_capture_node circle_center_mvp_node tray_grid_mvp_node camera_to_arm_test_node tray_to_arm_test_node vision_pick_verify_node calibration_ui_node robotics_circle_grid_detect_node robotics_calibration_report_node bd_csv_inspect bd_pixel_picker bd_square_center_extract bd_xarm_get_pose_ros bd_planar_fit bd_height_fit
   ARCHIVE DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}
   LIBRARY DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}
   RUNTIME DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION}
@@ -591,6 +770,14 @@ install(DIRECTORY launch config data bd vision_report speed_report web
   DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION}
 )
 
-install(FILES srv/Move_once.srv
+install(FILES srv/Move_once.srv srv/RefineTopFace.srv
   DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION}/srv
+)
+
+catkin_install_python(PROGRAMS scripts/yolo_top_face_service_node.py
+  DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION}
+)
+
+install(PROGRAMS scripts/block_dataset_camera_guard.sh
+  DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION}
 )

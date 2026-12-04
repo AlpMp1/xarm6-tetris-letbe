@@ -55,6 +55,23 @@ TrayGridResult DetectTrayGrid(
     const cv::Mat& bgr,
     const TrayGridOptions& options = TrayGridOptions{});
 
+// Build a full tray grid purely from four manually-annotated corner-hole pixel
+// centres (TL/TR/BL/BR).  The 140 lattice points are derived from a homography
+// fitted to the four corners, so no per-hole detection is required.  This is
+// the manual fallback for when DetectTrayGrid is unstable.
+//
+// Corners map to grid coordinates (matching DetectTrayGrid's convention where
+// grid_x=0 is rightmost and grid_y=0 is bottommost):
+//   tl -> (columns-1, rows-1)   tr -> (0, rows-1)
+//   bl -> (columns-1, 0)        br -> (0, 0)
+TrayGridResult BuildTrayGridFromCorners(const cv::Point2f& tl,
+                                        const cv::Point2f& tr,
+                                        const cv::Point2f& bl,
+                                        const cv::Point2f& br,
+                                        int columns,
+                                        int rows,
+                                        std::string* error);
+
 bool MapTrayGridPoint(const TrayGridResult& result,
                       double grid_x,
                       double grid_y,

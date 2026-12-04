@@ -5,6 +5,11 @@
   <arg name="bd_rect_root" default="$(find letbe)/bd/runtime/bd_rect"/>
   <arg name="app_config_path" default="$(find letbe)/config/app.yaml"/>
 
+  <node pkg="letbe" type="yolo_top_face_service_node.py"
+        name="yolo_top_face_service_node" output="screen">
+    <rosparam command="load" file="$(arg app_config_path)"/>
+  </node>
+
   <node pkg="letbe" type="calibration_ui_node" name="calibration_ui_node" output="screen">
     <rosparam command="load" file="$(arg app_config_path)"/>
     <param name="workspace_root" value="$(arg workspace_root)"/>

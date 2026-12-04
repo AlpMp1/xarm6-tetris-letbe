@@ -1,0 +1,29 @@
+<launch>
+  <arg name="http_port" default="8090"/>
+  <arg name="output_root" default="~/letbe_datasets/block_top"/>
+  <arg name="web_root" default="$(find letbe)/web/block_dataset_capture"/>
+  <arg name="app_config_path" default="$(find letbe)/config/app.yaml"/>
+  <arg name="minimum_free_bytes" default="1073741824"/>
+  <arg name="settle_frames" default="10"/>
+  <arg name="settle_sec" default="0.8"/>
+  <arg name="max_frame_age_sec" default="1.0"/>
+  <arg name="vision_preview_fps" default="3.0"/>
+
+  <!-- 该节点先检查 /camera 是否已被其他流程占用，再独占启动相机子栈。 -->
+  <node pkg="letbe" type="block_dataset_camera_guard.sh"
+        name="block_dataset_camera_stack_guard" output="screen" required="true"/>
+
+  <node pkg="letbe" type="block_dataset_capture_node"
+        name="block_dataset_capture_node" output="screen" required="true">
+    <rosparam command="load" file="$(arg app_config_path)"/>
+    <param name="strategy/template_path" value="$(find letbe)/data/t.txt"/>
+    <param name="http_port" value="$(arg http_port)"/>
+    <param name="output_root" value="$(arg output_root)"/>
+    <param name="web_root" value="$(arg web_root)"/>
+    <param name="minimum_free_bytes" value="$(arg minimum_free_bytes)"/>
+    <param name="settle_frames" value="$(arg settle_frames)"/>
+    <param name="settle_sec" value="$(arg settle_sec)"/>
+    <param name="max_frame_age_sec" value="$(arg max_frame_age_sec)"/>
+    <param name="vision_preview_fps" value="$(arg vision_preview_fps)"/>
+  </node>
+</launch>

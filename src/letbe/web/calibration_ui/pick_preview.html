@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>取料区识别图</title>
+  <style>
+    html, body { margin: 0; padding: 0; height: 100%; background: #000; overflow: hidden; }
+    body { display: flex; flex-direction: column; }
+    #pvHeader {
+      color: #cfd8dc; font-family: monospace; font-size: 13px;
+      padding: 6px 10px; background: #1a1a1a; border-bottom: 1px solid #333;
+      display: flex; align-items: center; gap: 12px; user-select: none;
+    }
+    #pvHeader b { color: #ffca28; }
+    #pvCount { color: #90caf9; }
+    #pvWrap { flex: 1; display: flex; align-items: center; justify-content: center; min-height: 0; }
+    #pvImg { max-width: 98%; max-height: 96%; object-fit: contain; image-rendering: auto; }
+    #pvErr { color: #ef5350; font-family: monospace; }
+  </style>
+</head>
+<body>
+  <div id="pvHeader">
+    <b>取料区识别图</b>
+    <span>正方形识别：每块一个框 + 中心小红点</span>
+    <span id="pvCount">-</span>
+  </div>
+  <div id="pvWrap">
+    <img id="pvImg" alt="pick recognition preview">
+  </div>
+  <script>
+    (function () {
+      const img = document.getElementById("pvImg");
+      const count = document.getElementById("pvCount");
+      const prev = document.getElementById("pvHeader");
+
+      let lastSrc = "";
+      function refresh() {
+        const src = "/api/image/pick-preview.jpg?t=" + Date.now();
+        const probe = new Image();
+        probe.onload = () => {
+          if (probe.src !== lastSrc) {
+            lastSrc = probe.src;
+            img.src = probe.src;
+          }
+          count.textContent = "";
+        };
+        probe.onerror = () => {
+          img.removeAttribute("src");
+          count.textContent = "（尚无识别图：先在标定页点“看识别图”）";
+        };
+        probe.src = src;
+      }
+      refresh();
+      setInterval(refresh, 800);
+    })();
+  </script>
+</body>
+</html>
